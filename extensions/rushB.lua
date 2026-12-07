@@ -4673,89 +4673,110 @@ rushB_poyuan = sgs.CreateTriggerSkillV2{
 		return false
 	end,
 }
+local function rushB_huaceOptions(player, pile, automated, first_only)
+	local names, ids = {}, {}
+	for _, id in sgs.qlist(pile) do
+		local card = sgs.Sanguosha:getEngineCard(id)
+		local name = card:objectName()
+		if ids[name] == nil and player:getMark("rushB_huace"..name.."-PlayClear") < 1
+			and (not automated or player:getMark("rushB_huace_failed_"..name.."-PlayClear") < 1)
+			and (card:isKindOf("BasicCard") or card:isNDTrick())
+			and not (card:isKindOf("Suijiyingbian") or card:isKindOf("Jink") or card:isKindOf("Nullification") or card:isKindOf("FczhizheBasic") or card:isKindOf("FczhizheTrick") or card:isKindOf("KezhuanYing") or card:isKindOf("BigJoker") or card:isKindOf("SmallJoker")) then
+			table.insert(names, name)
+			ids[name] = id
+			if first_only then break end
+		end
+	end
+	return names, ids
+end
+
+local function rushB_huaceSelectionFeasible(request)
+	local player = request:getInitiator()
+	if not player then return false end
+	local ids = request:getSelectedCardIds()
+	if request:getPattern() == "@rushB_huace" then
+		return ids:isEmpty() and player:getMark("rushB_huaceName") > 0
+	end
+	if request:getReason() ~= sgs.CardUseStruct_CARD_USE_REASON_PLAY or ids:length() > 1 then return false end
+	local room = sgs.Sanguosha:currentRoom()
+	if not room then return true end
+	local source = room:findPlayerByObjectName(player:objectName())
+	if not source then return false end
+	local pile = ids:isEmpty() and room:getDiscardPile() or room:getDrawPile()
+	local names = rushB_huaceOptions(source, pile, source:getAI() ~= nil, true)
+	return #names > 0
+end
+
 rushB_huaceCard = sgs.CreateSkillCard{
 	name = "rushB_huace",
+	skill_name = "rushB_huace",
 	target_fixed = true,
 	will_throw = false,
 	on_use = function(self, room, source, targets)
-        local huaces, CardsPile = {}, nil
-		if self:subcardsLength() == 0 then
-			CardsPile = room:getDiscardPile()
-		else
-			CardsPile = room:getDrawPile()
-			room:setCardFlag(sgs.Sanguosha:getCard(self:getSubcards():first()), "rushB_huace_vscard")
+		local has_material = self:subcardsLength() > 0
+		local pile = has_material and room:getDrawPile() or room:getDiscardPile()
+		local automated = source:getAI() ~= nil
+		local names, ids = rushB_huaceOptions(source, pile, automated)
+		if #names == 0 then return end
+		local choice = room:askForChoice(source, "rushB_huace", table.concat(names, "+"))
+		local id = ids[choice]
+		if not id then return end
+
+		local material = has_material and sgs.Sanguosha:getCard(self:getSubcards():first()) or nil
+		if material then room:setCardFlag(material, "rushB_huace_vscard") end
+		local previous = source:getMark("rushB_huaceName")
+		local viewers = sgs.SPlayerList()
+		viewers:append(source)
+		-- Zero is reserved for when there is no pending declaration.
+		room:setPlayerMark(source, "rushB_huaceName", id + 1, viewers)
+		local used = room:askForUseCard(source, "@rushB_huace", "@rushB_huace-ask:"..choice)
+		room:setPlayerMark(source, "rushB_huaceName", previous, viewers)
+		if material and material:hasFlag("rushB_huace_vscard") then
+			room:setCardFlag(material, "-rushB_huace_vscard")
 		end
-		for _, id in sgs.qlist(CardsPile) do
-			local c = sgs.Sanguosha:getEngineCard(id)
-			if (c:isKindOf("BasicCard") or c:isNDTrick()) and not (c:isKindOf("Suijiyingbian") or c:isKindOf("Jink") or c:isKindOf("Nullification") or c:isKindOf("FczhizheBasic") or c:isKindOf("FczhizheTrick") or c:isKindOf("KezhuanYing") or c:isKindOf("BigJoker") or c:isKindOf("SmallJoker")) then
-			    if not table.contains(huaces, c:objectName()) and source:getMark("rushB_huace"..c:objectName().."-PlayClear") < 1 then table.insert(huaces, c:objectName()) end
-			end
-		end
-		if #huaces == 0 then
-		    room:setPlayerFlag(source, "rushB_huaceNone")
-		end
-		local choice = room:askForChoice(source, "rushB_huace", table.concat(huaces, "+"))
-		for _, id in sgs.qlist(sgs.Sanguosha:getRandomCards()) do
-			local c = sgs.Sanguosha:getEngineCard(id)
-			if c:objectName() == choice then
-				room:setPlayerMark(source, "rushB_huaceName", id) 
-				break 
-			end
-		end
-		if room:askForUseCard(source, "@rushB_huace", "@rushB_huace-ask:"..choice) then
+		if used then
 			room:addPlayerMark(source, "rushB_huace"..choice.."-PlayClear")
+		elseif automated then
+			room:setPlayerMark(source, "rushB_huace_failed_"..choice.."-PlayClear", 1, viewers)
 		end
-		
 	end,
 }
 rushB_huaceVS = sgs.CreateViewAsSkillV2{
 	name = "rushB_huace",
 	n = 1,
+	will_throw_selected_cards = false,
 	can_activate = function(skill, request)
 		local player = request:getInitiator()
 		if not player then return false end
 		local reason = request:getReason()
 		if reason == sgs.CardUseStruct_CARD_USE_REASON_PLAY then
-			return not player:hasFlag("rushB_huaceNone")
+			return true
 		end
 		if reason == sgs.CardUseStruct_CARD_USE_REASON_RESPONSE
 			or reason == sgs.CardUseStruct_CARD_USE_REASON_RESPONSE_USE then
-			local pattern = request:getPattern() or ""
-			return string.find(pattern, "@rushB_huace") ~= nil
+			return request:getPattern() == "@rushB_huace" and player:getMark("rushB_huaceName") > 0
 		end
 		return false
 	end,
 	can_select_card = function(skill, request, candidate)
-		local pattern = request:getPattern() or ""
-		if string.find(pattern, "@rushB_huace") then
-			return false
-		else
-			return candidate ~= nil
-		end
+		return request:getReason() == sgs.CardUseStruct_CARD_USE_REASON_PLAY
+			and candidate ~= nil and request:getSelectedCardIds():isEmpty()
+	end,
+	card_selection_feasible = function(skill, request)
+		return rushB_huaceSelectionFeasible(request)
 	end,
 	create_card = function(skill, request)
-		local player = request:getInitiator()
-		local pattern = request:getPattern() or ""
+		if not rushB_huaceSelectionFeasible(request) then return nil end
 		local ids = request:getSelectedCardIds()
-		if string.find(pattern, "@rushB_huace") then
-			local c = sgs.Sanguosha:getEngineCard(player:getMark("rushB_huaceName"))
+		if request:getPattern() == "@rushB_huace" then
+			local c = sgs.Sanguosha:getEngineCard(request:getInitiator():getMark("rushB_huaceName") - 1)
 			local transcard = sgs.Sanguosha:cloneCard(c:objectName())
 			transcard:setSkillName(skill:objectName())
 			return transcard
-		else
-			if ids:isEmpty() then
-				local c = rushB_huaceCard:clone()
-				c:setSkillName(skill:objectName())
-				return c
-			else
-				local card = rushB_huaceCard:clone()
-				for _, cd in sgs.qlist(ids) do
-					card:addSubcard(cd)
-				end
-				card:setSkillName(skill:objectName())
-				return card
-			end
 		end
+		local card = rushB_huaceCard:clone()
+		if not ids:isEmpty() then card:addSubcard(ids:first()) end
+		return card
 	end,
 }
 rushB_huace = sgs.CreateTriggerSkillV2 {
