@@ -29191,25 +29191,27 @@ sfofl_jianjiCard = sgs.CreateSkillCard{
 		return #targets == 0 and to_select:objectName() ~= player:objectName()
 	end,
 	on_use = function(self, room, source, targets)
-        local ids = targets[1]:drawCardsList(1, self:objectName())
+        local recipient = targets[1]
+        local ids = recipient:drawCardsList(1, self:objectName())
 		local card = sgs.Sanguosha:getCard(ids:first())
-		if card:isAvailable(targets[1]) then
+		if card:isAvailable(recipient) then
             room:setCardFlag(card, self:objectName())
-			if card and not card:targetFixed() and room:askForUseCard(targets[1], ""..ids:first(), "@sfofl_jianji:".. card:objectName()) then
+			if card and not card:targetFixed() and room:askForUseCard(recipient, ""..ids:first(), "@sfofl_jianji:".. card:objectName()) then
             else
                 room:setCardFlag(card, "-"..self:objectName())
                 local use_card = sgs.Sanguosha:cloneCard("slash", sgs.Card_NoSuit, 0)
-                use_card:setSkillName(self:objectName())
+                -- This Slash comes from the skill effect already in progress.
+                use_card:setSkillName("_"..self:objectName())
                 use_card:addSubcard(card)
                 use_card:deleteLater()
-                local targets = room:getCardTargets(targets[1], use_card)
-                if not targets:isEmpty() then
-                    local target = room:askForPlayerChosen(targets[1], targets, "sfofl_jianji",
+                local candidates = room:getCardTargets(recipient, use_card)
+                if not candidates:isEmpty() then
+                    local target = room:askForPlayerChosen(recipient, candidates, "sfofl_jianji",
                     "@sfofl_jianji_slash:" ..card:objectName(), true, true)
                     if target then
                         local use = sgs.CardUseStruct()
                         use.card = use_card
-                        use.from = targets[1]
+                        use.from = recipient
                         use.to:append(target)
                         room:useCard(use)
                     end
