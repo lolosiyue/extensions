@@ -293,7 +293,9 @@ local function active_effect(sp, room, p, targets, card)
         add_rage(room,q,1,p)
         for _,t in ipairs({q:getNextAlive(),q:getLastAlive()}) do if not (sp.classic and t==p) then add_rage(room,t,-1,p) end end
     elseif m == "dulie" then
-        local c=room:askForCard(q,".|.|.|hand","nuyan_give",sgs.QVariant(p),sgs.Card_MethodNone)
+        local qv_p = sgs.QVariant()
+        qv_p:setValue(p)
+        local c=room:askForCard(q,".|.|.|hand","nuyan_give",qv_p,sgs.Card_MethodNone)
         if c then
             local v=sgs.Sanguosha:cloneCard("ex_nihilo",c:getSuit(),c:getNumber());v:addSubcard(c);usecard(room,q,q,v,id,not sp.classic,false)
             room:setPlayerMark(q,"nuyan_dulie",sp.classic and 2 or star(p))
@@ -306,7 +308,9 @@ local function active_effect(sp, room, p, targets, card)
             local k=tonumber(room:askForChoice(p,id,table.concat(choices,"+")));assigned[t:objectName()]=(assigned[t:objectName()] or 0)+k;n=n-k;damage(room,p,t,k,id)
         end
     elseif m == "luanwu" then
-        if pay(room,p,1) then for _,t in sgs.qlist(room:getOtherPlayers(p)) do if not room:askForCard(t,"Slash","nuyan_discard",sgs.QVariant(p),sgs.Card_MethodDiscard) then room:loseHp(t,1,true,p,id) end end end
+        local qv_p = sgs.QVariant()
+        qv_p:setValue(p)
+        if pay(room,p,1) then for _,t in sgs.qlist(room:getOtherPlayers(p)) do if not room:askForCard(t,"Slash","nuyan_discard",qv_p,sgs.Card_MethodDiscard) then room:loseHp(t,1,true,p,id) end end end
     elseif m == "fencheng" then
         local n=p:getMark(id .. "_times-Clear");if not pay(room,p,n) then return end;room:addPlayerMark(p,id .. "_times-Clear")
         local count=1;local order={p};for _,t in sgs.qlist(room:getOtherPlayers(p)) do order[#order+1]=t end
@@ -559,7 +563,7 @@ handler("jizhi",{sgs.CardUsed},function(e,r,p,o,d)local c=d:toCardUse().card;ret
 end)
 handler("liegong",{sgs.TargetSpecified},function(e,r,p,o,d)local u=d:toCardUse();return u.from==o and u.card:isKindOf("Slash") end,function(sp,e,r,p,o,d)
     local u=d:toCardUse();for _,q in sgs.qlist(u.to) do if q:getHp()>=o:getHp() or sp.jie and q:getHandcardNum()>=o:getHandcardNum() then
-        if sp.jie then norespond(d,q) else local l=o:getTag("Jink_" .. u.card:toString()):toIntList();local ts=list(u.to);for i,t in ipairs(ts) do if t==q then l:replace(i-1,0) end end;o:setTag("Jink_" .. u.card:toString(),sgs.QVariant(l)) end
+        if sp.jie then norespond(d,q) else local l=o:getTag("Jink_" .. u.card:toString()):toIntList();local ts=list(u.to);for i,t in ipairs(ts) do if t==q then l:replace(i-1,0) end end;local qv_l = sgs.QVariant(); qv_l:setValue(l); o:setTag("Jink_" .. u.card:toString(),qv_l) end
     end end
 end)
 handler("tieqi",{sgs.TargetSpecified},function(e,r,p,o,d)local u=d:toCardUse();return u.from==o and u.card:isKindOf("Slash") end,function(sp,e,r,p,o,d)
@@ -571,7 +575,9 @@ handler("tieqi",{sgs.TargetSpecified},function(e,r,p,o,d)local u=d:toCardUse();r
         if not blocked then blocked=not r:askForCard(q,".|" .. c:getSuitString(),"nuyan_discard",d,sgs.Card_MethodDiscard) end
         if blocked then l:replace(i-1,0) end
     end
-    o:setTag("Jink_" .. u.card:toString(),sgs.QVariant(l))
+    local qv_l = sgs.QVariant()
+    qv_l:setValue(l)
+    o:setTag("Jink_" .. u.card:toString(),qv_l)
 end)
 handler("lieren",{sgs.Damage},function(e,r,p,o,d)return dealt(e,r,p,o,d) and phase(o,sgs.Player_Play) and d:toDamage().to:isAlive() end,function(sp,e,r,p,o,d)
     if invoke(r,o,sp.id,d) then local x=d:toDamage();take(r,o,x.to,1,"he",sp.id);if sp.jie and x.damage>1 then draw(o,1,sp.id) end end
@@ -601,7 +607,9 @@ handler("haoshi",{sgs.DrawNCards,sgs.EventPhaseEnd},function(e,r,p,o,d)return p=
 end)
 handler("pojun",{sgs.TargetSpecified},function(e,r,p,o,d)local u=d:toCardUse();return u.from==o and u.card:isKindOf("Slash") end,function(sp,e,r,p,o,d)
     for _,q in sgs.qlist(d:toCardUse().to) do
-        if not q:isKongcheng() and invoke(r,o,sp.id,sgs.QVariant(q)) then
+        local qv_q = sgs.QVariant()
+        qv_q:setValue(q)
+        if not q:isKongcheng() and invoke(r,o,sp.id,qv_q) then
             local n=math.min(q:getHandcardNum(),sp.classic and 4 or star(o)+1);local chosen={}
             for i=1,n do
                 if i>1 and r:askForChoice(o,sp.id,"continue+nuyan_cancel")=="nuyan_cancel" then break end
@@ -722,7 +730,7 @@ handler("xinzhan",{sgs.DamageCaused},function(e,r,p,o,d)return d:toDamage().from
     if invoke(r,o,sp.id,d) then take(r,o,d:toDamage().to,1,"hej",sp.id);return true end
 end)
 handler("wuniang",{sgs.CardFinished},function(e,r,p,o,d)local u=d:toCardUse();return u.from==o and o:getPhase()~=sgs.Player_NotActive and u.card:isKindOf("Slash") end,function(sp,e,r,p,o,d)
-    for _,q in sgs.qlist(d:toCardUse().to) do if q~=o and q:isAlive() and invoke(r,o,sp.id,sgs.QVariant(q)) then
+    for _,q in sgs.qlist(d:toCardUse().to) do local qv_q = sgs.QVariant(); qv_q:setValue(q); if q~=o and q:isAlive() and invoke(r,o,sp.id,qv_q) then
         if r:askForUseSlashTo(q,o,"nuyan_slash",false) then draw(o,1,sp.id);r:addPlayerMark(o,"nuyan_slash-Clear") else draw(o,2,sp.id) end
     end end
 end)
@@ -801,7 +809,7 @@ handler("longyin",{sgs.CardUsed},function(e,r,p,o,d)local u=d:toCardUse();return
 end)
 handler("zhuandui",{sgs.TargetSpecified,sgs.TargetConfirmed},function(e,r,p,o,d)local u=d:toCardUse();return u.card:isKindOf("Slash") and (e==sgs.TargetSpecified and u.from==o or e==sgs.TargetConfirmed and p==o and u.to:contains(o)) end,function(sp,e,r,p,o,d)
     local u=d:toCardUse();local targets=e==sgs.TargetSpecified and list(u.to) or {u.from}
-    for _,q in ipairs(targets) do if q~=o and q:isAlive() and invoke(r,o,sp.id,sgs.QVariant(q)) then
+    for _,q in ipairs(targets) do local qv_q = sgs.QVariant(); qv_q:setValue(q); if q~=o and q:isAlive() and invoke(r,o,sp.id,qv_q) then
         draw(o,1,sp.id);if o:canPindian(q) and o:pindian(q,sp.id,nil) then if e==sgs.TargetSpecified then norespond(d,q) else nullify(d,o) end end
     end end
 end)

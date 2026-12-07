@@ -13148,7 +13148,9 @@ sk_youxu = sgs.CreateTriggerSkillV2{
    if id < 0 then return false end
    disabled:append(id); table.insert(ids, tostring(id))
   end
-  local name = room:askForChoice(player, skill:objectName(), "amazing_grace+peach", sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  local name = room:askForChoice(player, skill:objectName(), "amazing_grace+peach", qv_target)
   local card = sgs.Sanguosha:cloneCard(name, sgs.Card_NoSuit, 0)
   for _, id in ipairs(ids) do card:addSubcard(tonumber(id)) end
   card:setSkillName(skill:objectName())
@@ -13752,7 +13754,9 @@ sk_dingguan = sgs.CreateTriggerSkillV2{
  on_effect = function(skill, event, room, player, ctx)
   local owner = ctx.invoker or player
   for _, p in sgs.qlist(ctx.original_data:toCardUse().to) do
-   if p:isAlive() and room:askForChoice(owner, "sk_dingguan", "draw+cancel", sgs.QVariant(p)) == "draw" then p:drawCards(1, skill:objectName()) end
+   local qv_p = sgs.QVariant()
+   qv_p:setValue(p)
+   if p:isAlive() and room:askForChoice(owner, "sk_dingguan", "draw+cancel", qv_p) == "draw" then p:drawCards(1, skill:objectName()) end
   end
   return false
  end,
@@ -13800,7 +13804,9 @@ sk_fanghun = sgs.CreateTriggerSkillV2{
   if event == sgs.CardFinished then targets = ctx.original_data:toCardUse().to
   else local p = ctx.original_data:toCardResponse().m_who; if p then targets:append(p) end end
   for _, p in sgs.qlist(targets) do
-   if p ~= player and p:isAlive() and player:canGet(p, "h") and player:askForSkillInvoke(skill:objectName(), sgs.QVariant(p)) then
+   local qv_p = sgs.QVariant()
+   qv_p:setValue(p)
+   if p ~= player and p:isAlive() and player:canGet(p, "h") and player:askForSkillInvoke(skill:objectName(), qv_p) then
     local id = room:askForCardChosen(player, p, "h", skill:objectName(), false, sgs.Card_MethodGet)
     if player:canGet(p, id) then
      room:obtainCard(player, sgs.Sanguosha:getCard(id), sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_EXTRACTION, player:objectName(), p:objectName(), "sk_fanghun", ""), false)
@@ -13859,7 +13865,9 @@ sk_wurongCard = sgs.CreateSkillCard{
    if not source:isAlive() or not target:isAlive() or target:isKongcheng() then return end
    local id = room:askForCardChosen(source, target, "h", "sk_wurong")
    local shown = sgs.Sanguosha:getCard(id); room:showCard(target, id, sgs.SPlayerList(), "sk_wurong")
-   local cost = room:askForCard(source, ".|.|.|hand", "@sk_wurong-discard", sgs.QVariant(target), "sk_wurong")
+   local qv_target = sgs.QVariant()
+   qv_target:setValue(target)
+   local cost = room:askForCard(source, ".|.|.|hand", "@sk_wurong-discard", qv_target, "sk_wurong")
    if not cost then return end
    if cost:getTypeId() ~= shown:getTypeId() then
     local names = {}
@@ -13867,7 +13875,9 @@ sk_wurongCard = sgs.CreateSkillCard{
      if skill:getFrequency() ~= sgs.Skill_Compulsory and skill:getFrequency() ~= sgs.Skill_Wake then table.insert(names, skill:objectName()) end
     end
     if #names > 0 then
-     local name = room:askForChoice(source, "sk_wurong", table.concat(names, "+"), sgs.QVariant(target))
+     local qv_target = sgs.QVariant()
+     qv_target:setValue(target)
+     local name = room:askForChoice(source, "sk_wurong", table.concat(names, "+"), qv_target)
      room:addPlayerMark(target, "Qingcheng" .. name)
      local old = target:getTag("sk_wurong_disabled"):toString()
      target:setTag("sk_wurong_disabled", sgs.QVariant(old == "" and name or old .. "+" .. name))
@@ -13878,7 +13888,9 @@ sk_wurongCard = sgs.CreateSkillCard{
    if room:getCardOwner(id) == target and room:getCardPlace(id) == sgs.Player_PlaceHand and source:canGet(target, id) then
     room:obtainCard(source, shown, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_EXTRACTION, source:objectName(), target:objectName(), "sk_wurong", ""), true)
    end
-  until not source:isAlive() or not target:isAlive() or target:isKongcheng() or not source:askForSkillInvoke("sk_wurong", sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  until not source:isAlive() or not target:isAlive() or target:isKongcheng() or not source:askForSkillInvoke("sk_wurong", qv_target)
  end,
 }
 sk_wurongVS = sgs.CreateViewAsSkillV2{
@@ -13919,7 +13931,9 @@ sk_dingpinCard = sgs.CreateSkillCard{
   room:setPlayerMark(target, "sk_dingpin_" .. source:objectName(), 1)
   local judge = sgs.JudgeStruct(); judge.who = target; judge.reason = "sk_dingpin"; judge.pattern = "."; room:judge(judge)
   if judge.card:isBlack() then
-   local choice = room:askForChoice(source, "sk_dingpin", "draw+discard+cancel", sgs.QVariant(target))
+   local qv_target = sgs.QVariant()
+   qv_target:setValue(target)
+   local choice = room:askForChoice(source, "sk_dingpin", "draw+discard+cancel", qv_target)
    if choice == "draw" then target:drawCards(3, "sk_dingpin")
    elseif choice == "discard" then room:askForDiscard(target, "sk_dingpin", 3, 3, false, true) end
   elseif judge.card:getSuit() == sgs.Card_Diamond then source:drawCards(1, "sk_dingpin")
@@ -13953,7 +13967,7 @@ sk_faen = sgs.CreateTriggerSkillV2{
   if #names > 0 then return table.concat(names, "|"), table.concat(owners, "|") end
   return false
  end,
- on_cost = function(skill, event, room, player, ctx) return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), sgs.QVariant(player)) end,
+ on_cost = function(skill, event, room, player, ctx) local qv_player = sgs.QVariant(); qv_player:setValue(player); return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), qv_player) end,
  on_effect = function(skill, event, room, player, ctx) player:drawCards(3, skill:objectName()); return false end,
 }
 sk_chenqun:addSkill(sk_dingpin)
@@ -14072,7 +14086,9 @@ sk_sanjueCard = sgs.CreateSkillCard{
  on_use = function(self, room, source, targets)
   local library = source:getTag("sk_sanjue_library"):toString()
   if library == "" or not targets[1]:isAlive() then return end
-  local chosen = room:askForChoice(source, "sk_sanjue", library, sgs.QVariant(targets[1]))
+  local qv_targets_1 = sgs.QVariant()
+  qv_targets_1:setValue(targets[1])
+  local chosen = room:askForChoice(source, "sk_sanjue", library, qv_targets_1)
   room:acquireSkill(targets[1], chosen)
  end,
 }
@@ -14160,7 +14176,9 @@ sk_zhendu = sgs.CreateTriggerSkillV2{
   return false
  end,
  on_cost = function(skill, event, room, player, ctx)
-  return room:askForSkillInvoke(player, skill:objectName(), sgs.QVariant(ctx.invoker))
+  local qv_ctx_invoker = sgs.QVariant()
+  qv_ctx_invoker:setValue(ctx.invoker)
+  return room:askForSkillInvoke(player, skill:objectName(), qv_ctx_invoker)
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = ctx.invoker
@@ -14198,7 +14216,9 @@ sk_qiluan = sgs.CreateTriggerSkillV2{
   if targets:isEmpty() then return false end
   local target = room:askForPlayerChosen(player, targets, skill:objectName(), "@sk_qiluan", true, true)
   if not target then return false end
-  player:setTag("sk_qiluan_target", sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  player:setTag("sk_qiluan_target", qv_target)
   return true
  end,
  on_effect = function(skill, event, room, player, ctx)
@@ -14243,7 +14263,9 @@ sk_canshi = sgs.CreateTriggerSkillV2{
  on_cost = function(skill, event, room, player, ctx)
   local target = ctx.invoker
   if event == sgs.Damage then target = ctx.original_data:toDamage().from end
-  return room:askForSkillInvoke(player, skill:objectName(), sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  return room:askForSkillInvoke(player, skill:objectName(), qv_target)
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = ctx.invoker
@@ -14277,7 +14299,9 @@ sk_xianji = sgs.CreateTriggerSkillV2{
   end
   local target = room:askForPlayerChosen(player, targets, skill:objectName(), "@sk_xianji", true, true)
   if not target then return false end
-  player:setTag("sk_xianji_target", sgs.QVariant(target)); return true
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  player:setTag("sk_xianji_target", qv_target); return true
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = player:getTag("sk_xianji_target"):toPlayer(); player:removeTag("sk_xianji_target")
@@ -14494,7 +14518,9 @@ sk_qinqing = sgs.CreateTriggerSkillV2{
  on_cost = function(skill, event, room, player, ctx)
   local target = room:askForPlayerChosen(player, room:getAlivePlayers(), skill:objectName(), "@sk_qinqing", true, true)
   if not target then return false end
-  player:setTag("sk_qinqing_target", sgs.QVariant(target)); return true
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  player:setTag("sk_qinqing_target", qv_target); return true
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = player:getTag("sk_qinqing_target"):toPlayer(); player:removeTag("sk_qinqing_target")
@@ -14508,7 +14534,9 @@ sk_qinqing = sgs.CreateTriggerSkillV2{
     if c then room:obtainCard(target, c, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, p:objectName(), target:objectName(), "sk_qinqing", ""), false); c:deleteLater() end
    end
   end
-  if target:isAlive() and target:getHandcardNum() <= player:getHandcardNum() and room:askForSkillInvoke(player, "sk_qinqing_recover", sgs.QVariant(target)) then
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  if target:isAlive() and target:getHandcardNum() <= player:getHandcardNum() and room:askForSkillInvoke(player, "sk_qinqing_recover", qv_target) then
    local recover = sgs.RecoverStruct(); recover.who = player; room:recover(target, recover)
   end
   return false
@@ -14524,13 +14552,17 @@ sk_huisheng = sgs.CreateTriggerSkillV2{
  on_cost = function(skill, event, room, player, ctx)
   local c = room:askForExchange(player, skill:objectName(), 3, 1, false, "@sk_huisheng-show", true)
   if not c then return false end
-  player:setTag("sk_huisheng_cards", sgs.QVariant(c:getSubcards())); c:deleteLater(); return true
+  local qv_subcards = sgs.QVariant()
+  qv_subcards:setValue(c:getSubcards())
+  player:setTag("sk_huisheng_cards", qv_subcards); c:deleteLater(); return true
  end,
  on_effect = function(skill, event, room, player, ctx)
   local ids = player:getTag("sk_huisheng_cards"):toIntList(); player:removeTag("sk_huisheng_cards")
   local source = ctx.original_data:toDamage().from
   for _, id in sgs.qlist(ids) do room:showCard(player, id, sgs.SPlayerList(), "sk_huisheng") end
-  local choice = room:askForChoice(source, skill:objectName(), "obtain+discard", sgs.QVariant(player))
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  local choice = room:askForChoice(source, skill:objectName(), "obtain+discard", qv_player)
   if choice == "obtain" then
    room:fillAG(ids, source)
    local id = room:askForAG(source, ids, false, skill:objectName()); room:clearAG(source)
@@ -14636,7 +14668,9 @@ sk_qianchong = sgs.CreateTriggerSkillV2{
    if owner:isAlive() and eligible[i] then
     local target = room:askForPlayerChosen(owner, room:getAlivePlayers(), skill:objectName(), "@sk_qianchong-" .. color, true, true)
     if target then
-     local choice = room:askForChoice(owner, skill:objectName(), color == "black" and "losehp+discard" or "recover+draw", sgs.QVariant(target))
+     local qv_target = sgs.QVariant()
+     qv_target:setValue(target)
+     local choice = room:askForChoice(owner, skill:objectName(), color == "black" and "losehp+discard" or "recover+draw", qv_target)
      done = done + 1
      if choice == "losehp" then room:loseHp(target, 2, true, owner, skill:objectName())
      elseif choice == "recover" then local r = sgs.RecoverStruct(); r.who = owner; r.recover = 2; room:recover(target, r)
@@ -14939,7 +14973,9 @@ sk_zhukou = sgs.CreateTriggerSkillV2{
   if not target then return false end
   local times = 1
   while times < n do
-   if room:askForChoice(owner, skill:objectName(), "repeat+done", sgs.QVariant(target)) ~= "repeat" then break end
+   local qv_target = sgs.QVariant()
+   qv_target:setValue(target)
+   if room:askForChoice(owner, skill:objectName(), "repeat+done", qv_target) ~= "repeat" then break end
    times = times + 1
   end
   for i = 1, times do
@@ -15040,7 +15076,9 @@ sk_yanjiaoCard = sgs.CreateSkillCard{
   room:setPlayerMark(source, "sk_yanjiao_" .. n, 1)
   room:obtainCard(target, self, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, source:objectName(), target:objectName(), "sk_yanjiao", ""), false)
   source:drawCards(n, "sk_yanjiao")
-  if source:getMark("&sk_xingshen") > 0 and source:askForSkillInvoke("sk_yanjiao", sgs.QVariant(target)) then
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  if source:getMark("&sk_xingshen") > 0 and source:askForSkillInvoke("sk_yanjiao", qv_target) then
    local d = sgs.DamageStruct(); d.from = source; d.to = target; d.damage = n; d.reason = "sk_yanjiao"; room:damage(d)
   end
  end,
@@ -15554,7 +15592,9 @@ sk_tunan = sgs.CreateTriggerSkillV2{
   return false
  end,
  on_cost = function(skill, event, room, player, ctx)
-  return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), sgs.QVariant(player))
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), qv_player)
  end,
  on_effect = function(skill, event, room, player, ctx)
   local owner = ctx.invoker or player; local target = player:getNextAlive()
@@ -15566,7 +15606,9 @@ sk_tunan = sgs.CreateTriggerSkillV2{
    card:deleteLater()
   end
   if #choices == 0 then return false end
-  local name = room:askForChoice(owner, skill:objectName(), table.concat(choices, "+"), sgs.QVariant(player))
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  local name = room:askForChoice(owner, skill:objectName(), table.concat(choices, "+"), qv_player)
   local card = sgs.Sanguosha:cloneCard(name, sgs.Card_NoSuit, 0); card:setSkillName(skill:objectName())
   local use = sgs.CardUseStruct(); use.card = card; use.from = player; use.to:append(target)
   room:useCard(use, false); card:deleteLater(); return false
@@ -15642,7 +15684,9 @@ sk_youyan = sgs.CreateTriggerSkillV2{
   end
   local target = room:askForPlayerChosen(player, targets, skill:objectName(), "@sk_youyan", true, true)
   if not target then return false end
-  player:setTag("sk_youyan_target", sgs.QVariant(target)); return true
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  player:setTag("sk_youyan_target", qv_target); return true
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = player:getTag("sk_youyan_target"):toPlayer(); player:removeTag("sk_youyan_target")
@@ -15921,7 +15965,9 @@ sk_zhengu = sgs.CreateTriggerSkillV2{
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = ctx.target; local x = player:getHandcardNum(); local delta = player:isWounded() and 2 or 1
-  local choice = room:askForChoice(player, skill:objectName(), "increase+decrease", sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  local choice = room:askForChoice(player, skill:objectName(), "increase+decrease", qv_target)
   local n = math.max(0, x + (choice == "increase" and delta or -delta))
   local diff = n - target:getHandcardNum()
   if diff > 0 then target:drawCards(diff, skill:objectName())
@@ -15949,7 +15995,7 @@ sk_sanchen = sgs.CreateTriggerSkillV2{
   if #names > 0 then return table.concat(names, "|"), table.concat(owners, "|") end
   return false
  end,
- on_cost = function(skill, event, room, player, ctx) return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), sgs.QVariant(player)) end,
+ on_cost = function(skill, event, room, player, ctx) local qv_player = sgs.QVariant(); qv_player:setValue(player); return (ctx.invoker or player):askForSkillInvoke(skill:objectName(), qv_player) end,
  on_effect = function(skill, event, room, player, ctx)
   local owner = ctx.invoker or player; player:drawCards(3, skill:objectName())
   if not player:isAlive() then return false end
@@ -15971,7 +16017,9 @@ sk_sanchen = sgs.CreateTriggerSkillV2{
   end
   if owner:isAlive() and gain:subcardsLength() > 0 then room:obtainCard(owner, gain, "sk_sanchen", true) end
   gain:deleteLater()
-  if owner:isAlive() and player:isAlive() and kinds == #ids and owner:askForSkillInvoke("sk_sanchen_draw", sgs.QVariant(player)) then player:drawCards(3, skill:objectName()) end
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  if owner:isAlive() and player:isAlive() and kinds == #ids and owner:askForSkillInvoke("sk_sanchen_draw", qv_player) then player:drawCards(3, skill:objectName()) end
   return false
  end,
 }
@@ -16114,7 +16162,9 @@ sk_quji = sgs.CreateTriggerSkillV2{
    local values = {hp = player:getHp(), maxhp = player:getMaxHp(), draw = 2 + player:getMark("&sk_quji_draw")}
    local minimum = math.min(values.hp, values.maxhp, values.draw)
    local choices = {}; for _, name in ipairs({"hp", "maxhp", "draw"}) do if values[name] == minimum then table.insert(choices, name) end end
-   local choice = room:askForChoice(owner, skill:objectName(), table.concat(choices, "+"), sgs.QVariant(player))
+   local qv_player = sgs.QVariant()
+   qv_player:setValue(player)
+   local choice = room:askForChoice(owner, skill:objectName(), table.concat(choices, "+"), qv_player)
    if choice == "hp" then room:setPlayerProperty(player, "hp", sgs.QVariant(player:getHp() + 1))
    elseif choice == "maxhp" then room:setPlayerProperty(player, "maxhp", sgs.QVariant(player:getMaxHp() + 1))
    else room:addPlayerMark(player, "&sk_quji_draw") end
@@ -16690,18 +16740,24 @@ sk_lixia = sgs.CreateTriggerSkillV2{
  end,
  on_cost = function(skill, event, room, player, ctx)
   local owner = ctx.invoker or player
-  return room:askForSkillInvoke(owner, skill:objectName(), sgs.QVariant(player))
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  return room:askForSkillInvoke(owner, skill:objectName(), qv_player)
  end,
  on_effect = function(skill, event, room, player, ctx)
   local owner = ctx.invoker or player
   sk_lixia_remember(owner)
   local gifts = sk_lixia_choices(owner, player, true)
   if #gifts == 0 then return false end
-  local gift = room:askForChoice(owner, skill:objectName(), table.concat(gifts, "+"), sgs.QVariant(player))
+  local qv_player = sgs.QVariant()
+  qv_player:setValue(player)
+  local gift = room:askForChoice(owner, skill:objectName(), table.concat(gifts, "+"), qv_player)
   room:detachSkillFromPlayer(owner, gift); room:acquireSkill(player, gift)
   local returns = sk_lixia_choices(player, owner, false)
   if #returns == 0 then return false end
-  local received = room:askForChoice(player, skill:objectName(), table.concat(returns, "+"), sgs.QVariant(owner))
+  local qv_owner = sgs.QVariant()
+  qv_owner:setValue(owner)
+  local received = room:askForChoice(player, skill:objectName(), table.concat(returns, "+"), qv_owner)
   room:detachSkillFromPlayer(player, received); room:acquireSkill(owner, received)
   return false
  end,
@@ -16748,7 +16804,9 @@ local function sk_falu_give(room, owner, target, count, skill_name)
  for i = 1, count do
   local library = sk_falu_library(owner)
   if #library == 0 or not target:isAlive() then break end
-  local chosen = room:askForChoice(owner, skill_name, table.concat(library, "+"), sgs.QVariant(target))
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  local chosen = room:askForChoice(owner, skill_name, table.concat(library, "+"), qv_target)
   room:acquireSkill(target, chosen)
  end
 end
@@ -16817,7 +16875,9 @@ sk_zhenyi = sgs.CreateTriggerSkillV2{
  end,
  on_effect = function(skill, event, room, player, ctx)
   local source = ctx.original_data:toDamage().from
-  if ctx.extra_data:toBool() and source and source:isAlive() and not source:getVisibleSkillList():isEmpty() and room:askForSkillInvoke(player, "sk_zhenyi_remove", sgs.QVariant(source)) then
+  local qv_source = sgs.QVariant()
+  qv_source:setValue(source)
+  if ctx.extra_data:toBool() and source and source:isAlive() and not source:getVisibleSkillList():isEmpty() and room:askForSkillInvoke(player, "sk_zhenyi_remove", qv_source) then
    local skills = sgs.QList2Table(source:getVisibleSkillList()); local chosen = skills[math.random(#skills)]:objectName()
    local id = room:detachSkillFromPlayer(source, chosen)
    if id > 0 then
@@ -16855,7 +16915,9 @@ sk_dianhua = sgs.CreateTriggerSkillV2{
   local options = {}
   for i = 1, 3 do table.insert(options, tostring(i)) end
   if #options > 0 then
-   local count = tonumber(room:askForChoice(owner, "sk_dianhua_count", table.concat(options, "+"), sgs.QVariant(player)))
+   local qv_player = sgs.QVariant()
+   qv_player:setValue(player)
+   local count = tonumber(room:askForChoice(owner, "sk_dianhua_count", table.concat(options, "+"), qv_player))
    sk_falu_give(room, owner, player, count, skill:objectName())
   end
   return false
@@ -16988,7 +17050,9 @@ sk_youdi = sgs.CreateTriggerSkillV2{
   for _, other in sgs.qlist(room:getOtherPlayers(player)) do if other:canDiscard(player, "h") then candidates:append(other) end end
   local target = room:askForPlayerChosen(player, candidates, skill:objectName(), "@sk_youdi", true, true)
   if not target then return false end
-  ctx.extra_data = sgs.QVariant(target); return true
+  local qv_target = sgs.QVariant()
+  qv_target:setValue(target)
+  ctx.extra_data = qv_target; return true
  end,
  on_effect = function(skill, event, room, player, ctx)
   local target = ctx.extra_data:toPlayer()

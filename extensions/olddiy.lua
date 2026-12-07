@@ -2783,17 +2783,21 @@ sj5_wangting = sgs.CreateTriggerSkillV2{
     on_effect = function(skill, event, room, player, ctx)
         local changed = ctx.invoker
         if event == sgs.EventPhaseStart then
+            local qv_changed = sgs.QVariant()
+            qv_changed:setValue(changed)
             if changed and changed:isAlive() and player:getMark(sj5_wangting_block(player, changed)) == 0
                 and player:getPile("sj5_ban"):length() >= changed:getHandcardNum()
-                and room:askForSkillInvoke(player, skill:objectName(), sgs.QVariant(changed)) then
+                and room:askForSkillInvoke(player, skill:objectName(), qv_changed) then
                 sj5_wangting_exchange(room, player, changed)
             end
         else
             for _, other in sgs.qlist(room:getOtherPlayers(player)) do
                 local mark = sj5_wangting_block(player, other)
+                local qv_other = sgs.QVariant()
+                qv_other:setValue(other)
                 if (player == changed or other == changed) and player:getMark(mark) > 0
                     and player:getMark(mark .. "_pending") == 0 and player:getHp() == other:getHp()
-                    and room:askForSkillInvoke(player, "sj5_wangting_reset", sgs.QVariant(other)) then
+                    and room:askForSkillInvoke(player, "sj5_wangting_reset", qv_other) then
                     -- 摸牌完成后解锁；临时标记仅防止摸牌中的嵌套重复触发。
                     room:setPlayerMark(player, mark .. "_pending", 1)
                     player:drawCards(2, skill:objectName())
@@ -2855,8 +2859,10 @@ sj7_xiangjian = sgs.CreateTriggerSkillV2{
     end,
     on_effect = function(skill, event, room, player, ctx)
         local current = ctx.invoker
+        local qv_current = sgs.QVariant()
+        qv_current:setValue(current)
         if not current or not current:isAlive()
-            or not room:askForSkillInvoke(player, skill:objectName(), sgs.QVariant(current)) then return false end
+            or not room:askForSkillInvoke(player, skill:objectName(), qv_current) then return false end
         local actors = room:getOtherPlayers(current)
         room:sortByActionOrder(actors)
         for _, actor in sgs.qlist(actors) do
@@ -2869,10 +2875,14 @@ sj7_xiangjian = sgs.CreateTriggerSkillV2{
                 end
                 if #suits > 0 then
                     local pattern = ".|" .. table.concat(suits, ",") .. "|.|hand,equipped"
+                    local qv_current = sgs.QVariant()
+                    qv_current:setValue(current)
                     local card = room:askForCard(actor, pattern, "@sj7-xiangjian-discard:" .. current:objectName(),
-                        sgs.QVariant(current), sgs.Card_MethodDiscard, player, false, skill:objectName())
+                        qv_current, sgs.Card_MethodDiscard, player, false, skill:objectName())
+                    local qv_current = sgs.QVariant()
+                    qv_current:setValue(current)
                     if card and current:isAlive() and (current == player
-                        or room:askForSkillInvoke(actor, "sj7_xiangjian_turn", sgs.QVariant(current))) then
+                        or room:askForSkillInvoke(actor, "sj7_xiangjian_turn", qv_current)) then
                         current:turnOver()
                     end
                 end
@@ -2896,8 +2906,10 @@ sj7_chaoai = sgs.CreateTriggerSkillV2{
     on_effect = function(skill, event, room, player, ctx)
         local lord = ctx.invoker
         if not lord or not lord:isAlive() or not player:isAlive() then return false end
+        local qv_player = sgs.QVariant()
+        qv_player:setValue(player)
         if room:getCurrent() == player
-            or room:askForSkillInvoke(lord, "sj7_chaoai_fangzhu", sgs.QVariant(player)) then
+            or room:askForSkillInvoke(lord, "sj7_chaoai_fangzhu", qv_player) then
             player:drawCards(lord:getLostHp(), "fangzhu")
             if player:isAlive() then player:turnOver() end
         end
