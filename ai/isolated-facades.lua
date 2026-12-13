@@ -174,11 +174,15 @@ function AIValue.isList(value)
     local meta = getmetatable(value)
     if meta ~= nil and meta ~= AIList then return false end
     -- Reject dictionaries and sparse arrays instead of silently iterating zero items.
-    local count = 0
+    local count, maximum = 0, 0
     for key in pairs(value) do
         if type(key) ~= "number" or key < 1 or key % 1 ~= 0 then return false end
         count = count + 1
+        if key > maximum then maximum = key end
     end
+    -- Ordinary table keys are unique. With positive integer keys, this
+    -- equality proves there are no holes without walking every slot again.
+    if not meta or not rawget(meta, "__pairs") then return maximum == count end
     for index = 1, count do
         if rawget(value, index) == nil then return false end
     end
@@ -352,6 +356,7 @@ local function scalar_method_name(field_name, value_type, aliases)
 end
 
 local scalar_getters = {}
+local native_scalar_getter = ai_make_scalar_getter
 local function make_scalar_getter(field_name, required_method)
     local getters = scalar_getters[field_name]
     if not getters then getters = {}; scalar_getters[field_name] = getters end
@@ -372,6 +377,7 @@ local function make_scalar_getter(field_name, required_method)
         end
         return value
     end
+    if native_scalar_getter then getter = native_scalar_getter(field_name, getter) end
     getters[key] = getter
     return getter
 end
@@ -408,7 +414,20 @@ local function new_facade(facade, view, aliases)
         return nil
     end
     local scalar_methods = {}
-    for field_name, value in pairs(view) do
+    local iterator, fields, first
+    local meta = getmetatable(view)
+    if meta == "qsan.event_player_view" or meta == "qsan.owned_card_play_rules" then
+        -- Large event peers hydrate their scalar group together. Request one
+        -- always-present boolean before enumerating the stored fields. This
+        -- leaves zones, skills and discard rules untouched.
+        if meta == "qsan.event_player_view" and rawget(view, "dead") == nil then
+            local _ = view.dead
+        end
+        iterator, fields = next, view
+    else
+        iterator, fields, first = pairs(view)
+    end
+    for field_name, value in iterator, fields, first do
         local value_type = type(value)
         if value_type == "string" or value_type == "number" or value_type == "boolean" then
             local method_name = scalar_method_name(field_name, value_type, aliases)
@@ -421,7 +440,27 @@ local function new_facade(facade, view, aliases)
     return setmetatable({ _view = view, _scalar_methods = scalar_methods }, facade)
 end
 
-PlayerView.__index = make_facade_index(PlayerView, lua_facade_index)
+-- Large event broadcasts usually need only a seat's name for the initial
+-- relation lists. Retain independent facades and discover the remaining
+-- scalar getters only when the cold lookup path actually needs one.
+local event_name_getter = make_scalar_getter("object_name", "objectName")
+local function event_player_index(facade, self, key)
+    if rawget(self, "_pending_scalars") then
+        if key == "objectName" then return event_name_getter end
+        local row = rawget(self, "_view")
+        local getters = new_facade(PlayerView, row, player_scalar_aliases)._scalar_methods
+        -- These four fields can materialize after construction. Never turn
+        -- a deferred field into a new implicit scalar method.
+        if rawget(self, "_pending_scalars") == "deferred" then
+            getters.getAttackRange, getters.getAttackRangeWithoutWeapon, getters.getMaxCards = nil, nil, nil
+        end
+        getters.isCanSlashWithoutCrossbow = nil
+        rawset(self, "_scalar_methods", getters)
+        rawset(self, "_pending_scalars", nil)
+    end
+    return lua_facade_index(facade, self, key)
+end
+PlayerView.__index = make_facade_index(PlayerView, event_player_index)
 
 CardView.__index = function(self, key)
     local row=rawget(self,"_view");local request=type(row)=="table" and physical_card_provenance.rows[row]
@@ -444,25 +483,44 @@ function PlayerView:speak(text)
     return ai:emitSpeechLine(self, text, ai._speech_source_key)
 end
 
-function PlayerView.new(view)
-    local result = new_facade(PlayerView, view, player_scalar_aliases)
+-- The native event view owns its projected rows only for this callback.
+-- Index the visible instances once on the facade, never in a shared VM cache.
+local function deferred_skill_index(player)
+    local view = rawget(player, "_view")
+    local skills = view and view.skills
+    if not AIValue.isList(skills) then return nil end
+    local by_name, by_instance = {}, {}
+    for _, skill in ipairs(skills) do
+        if type(skill) == "table" and type(skill.name) == "string" then
+            local group = by_name[skill.name]
+            if not group then group = {}; by_name[skill.name] = group end
+            group[#group + 1] = skill
+            if type(skill.instance_id) == "number" then
+                by_instance[skill.name .. "#" .. skill.instance_id] = skill
+            end
+        end
+    end
+    local index = {by_name = by_name, by_instance = by_instance}
+    rawset(player, "_skill_index", index)
+    return index
+end
+
+function PlayerView.new(view, event_peer)
+    local result
+    if event_peer and getmetatable(view) == "qsan.event_player_view"
+        and rawget(view, "skills") == nil and type(rawget(view, "object_name")) == "string"
+        and rawget(PlayerView, "objectName") == nil then
+        -- The name getter is already shared. Allocate this peer's own
+        -- method table only on a lookup that needs the other scalars.
+        result = setmetatable({_view=view, _scalar_methods=event_name_getter,
+            _pending_scalars=rawget(view,"max_cards")==nil and "deferred" or "ready"}, PlayerView)
+    else
+        result = new_facade(PlayerView, view, player_scalar_aliases)
+    end
     if result then
         facade_kinds[result] = "player"
-        -- Build once per snapshot.  The raw values remain request-owned; this
-        -- index only accelerates read-only skill queries.
-        local skills = view.skills
-        if AIValue.isList(skills) then
-            local by_name, by_instance = {}, {}
-            for _, skill in ipairs(skills) do
-                if type(skill) == "table" and type(skill.name) == "string" then
-                    by_name[skill.name] = by_name[skill.name] or {}
-                    by_name[skill.name][#by_name[skill.name] + 1] = skill
-                    if type(skill.instance_id) == "number" then
-                        by_instance[skill.name .. "#" .. skill.instance_id] = skill
-                    end
-                end
-            end
-            result._skill_index = {by_name = by_name, by_instance = by_instance}
+        if rawget(view, "skills") ~= nil or getmetatable(view) ~= "qsan.event_player_view" then
+            deferred_skill_index(result)
         end
     end
     return result
@@ -530,8 +588,33 @@ local function copy_value(value)
     if type(value) ~= "table" then
         return value
     end
+    -- Copy the view of a held card's seat rules without enumerating the native map.
+    if getmetatable(value) == "qsan.owned_card_seat_rules" then
+        return value:_copy_seat_rules()
+    end
+    if getmetatable(value) == "qsan.choice_card_evaluations" then
+        return setmetatable({}, {
+            __metatable = "qsan.choice_card_evaluations",
+            __index = function(copy, key)
+                local item = copy_value(value[key])
+                copy[key] = item
+                return item
+            end,
+            __pairs = function(copy)
+                for key in pairs(value) do local _ = copy[key] end
+                return next, copy, nil
+            end
+        })
+    end
     local copy = {}
-    for key, item in pairs(value) do
+    local iterator, fields, first
+    if getmetatable(value) == "qsan.owned_card_play_rules" then
+        copy = value:_copy_play_rules()
+        iterator, fields = next, value
+    else
+        iterator, fields, first = pairs(value)
+    end
+    for key, item in iterator, fields, first do
         copy[key] = copy_value(item)
     end
     physical_card_provenance.rows[copy]=physical_card_provenance.rows[value]
@@ -651,10 +734,10 @@ function PlayerView:getStrategyFlag(name)
 end
 
 local function foreign_skill_absence_unknown(player)
-    local ai = player._room and player._room._ai
     local view = rawget(player, "_view")
+    if type(view) == "table" and view.skills_complete == true then return false end
+    local ai = player._room and player._room._ai
     return ai and player:objectName() ~= ai.player:objectName()
-        and (type(view) ~= "table" or view.skills_complete ~= true)
 end
 
 function PlayerView:hasLordSkill(skill_name)
@@ -693,7 +776,7 @@ function PlayerView:hasSkill(skill_name, include_lose)
     else
         base_name = skill_name
     end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then
         return nil
     end
@@ -707,8 +790,11 @@ function PlayerView:hasSkill(skill_name, include_lose)
         end
         return false
     end
-    for _, skill in ipairs(index.by_name[base_name] or {}) do
-        if include_lose == true or not skill.invalid then return true end
+    local instances = index.by_name[base_name]
+    if instances then
+        for _, skill in ipairs(instances) do
+            if include_lose == true or not skill.invalid then return true end
+        end
     end
     if foreign_skill_absence_unknown(self) then
         return nil
@@ -721,7 +807,7 @@ end
 -- unknown (nil); a projected player with no matching instance is empty/false.
 function PlayerView:getSkillInstanceIds(skill_name)
     if type(skill_name) ~= "string" or skill_name == "" then return nil end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     local ids = AIList.new({})
     for _, skill in ipairs(index.by_name[skill_name] or {}) do
@@ -736,7 +822,7 @@ function PlayerView:hasSkillInstance(skill_name, instance_id)
     if type(skill_name) ~= "string" or type(instance_id) ~= "number" then
         return false
     end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     return type(index.by_instance[skill_name .. "#" .. instance_id]) == "table"
 end
@@ -745,7 +831,7 @@ function PlayerView:isSkillInvalid(skill_name, instance_id)
     if type(skill_name) ~= "string" or type(instance_id) ~= "number" then
         return false
     end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     local skill = index.by_instance[skill_name .. "#" .. instance_id]
     if type(skill) ~= "table" then return false end
@@ -757,7 +843,7 @@ function PlayerView:getSkillInstanceStateValue(skill_name, instance_id, key, def
         or type(key) ~= "string" then
         return default_value
     end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     local skill = index.by_instance[skill_name .. "#" .. instance_id]
     if type(skill) ~= "table" then return default_value end
@@ -775,7 +861,7 @@ function PlayerView:getSkillInstanceCorrectStateValue(skill_name, instance_id, k
         or type(key) ~= "string" then
         return default_value
     end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     local skill = index.by_instance[skill_name .. "#" .. instance_id]
     if type(skill) ~= "table" then return default_value end
@@ -1354,6 +1440,7 @@ end
 function PlayerView:getHandcards()
     -- Only the request viewer receives hand identities. Unknown is not an empty hand.
     local cards = rawget(self, "_hand_cards")
+    if rawget(self, "_event_owner") then cards = self._room._world.hand_cards end
     if type(cards) ~= "table" then return nil end
     return snapshot_cards(self,"h",cards)
 end
@@ -1390,13 +1477,40 @@ function PlayerView:isLastHandCard(card, contain)
     return #hand == 1 and hand:contains(id)
 end
 
+local function index_own_card_rows(world)
+    local own = {}
+    local function add(rows)
+        if not AIValue.isList(rows) then return end
+        for _, row in ipairs(rows) do
+            if type(row) == "table" and type(row.effective_id) == "number" then
+                own[row.effective_id] = copy_value(row)
+            end
+        end
+    end
+    add(world.hand_cards)
+    add(world.self.equips)
+    for _, pile in ipairs(world.self.piles or {}) do
+        if pile.open == true then add(pile.cards) end
+    end
+    return own
+end
+
+local function own_card_rows(player)
+    local rows = rawget(player, "_own_card_rows")
+    if rows == nil and rawget(player, "_event_owner") then
+        rows = index_own_card_rows(player._room._world)
+        player._own_card_rows = rows
+    end
+    return rows
+end
+
 function PlayerView:isJilei(card)
     if not AIValue.isCard(card) and not AIValue.isConversion(card) then return nil end
     local view = rawget(card, "_view")
     if type(view) == "table" and (view.evaluation_owner or view.activation_owner) == self:objectName()
         and type(view.jilei) == "boolean" then return view.jilei end
     if card:isVirtualCard() ~= false then return nil end
-    local own = rawget(self, "_own_card_rows")
+    local own = own_card_rows(self)
     local state = type(own) == "table" and own[card:getEffectiveId()]
     if type(state) == "table" and type(state.jilei) == "boolean" then return state.jilei end
     local rows = rawget(self, "_card_candidates")
@@ -1422,7 +1536,7 @@ function PlayerView:isLocked(card, isHandcard)
     end
     if isHandcard == true then return nil end
     if card:isVirtualCard() ~= false then return nil end
-    local own = rawget(self, "_own_card_rows")
+    local own = own_card_rows(self)
     local state = type(own) == "table" and own[card:getEffectiveId()]
     if type(state) ~= "table" or type(state.locked) ~= "boolean" then return nil end
     return state.locked
@@ -1453,7 +1567,7 @@ function PlayerView:getKnownCards()
     local view = rawget(self, "_view")
     if type(view) ~= "table" then return nil end
     local own = rawget(self, "_hand_cards")
-    if type(own) == "table" then return self:getHandcards() end
+    if rawget(self, "_event_owner") or type(own) == "table" then return self:getHandcards() end
     return snapshot_cards(self,"known",view.known_cards)
 end
 
@@ -1660,6 +1774,7 @@ end
 local has_skill = PlayerView.hasSkill
 function PlayerView:hasSkills(skill_names)
     if type(skill_names) ~= "string" then return false end
+    if not skill_names:find("[|+]") then return has_skill(self, skill_names) end
     -- Evaluate OR-of-AND using three values: a known false term settles an AND
     -- even after unknown terms; a known true group settles the entire OR.
     local unknown = false
@@ -1683,7 +1798,7 @@ end
 -- hasSkill over every member: a valid member is true; undisclosed skills leave nil.
 function PlayerView:hasSkillFamily(family, include_lose)
     if type(family) ~= "string" or family == "" then return false end
-    local index = rawget(self, "_skill_index")
+    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
     if type(index) ~= "table" then return nil end
     for _, skills in pairs(index.by_name) do
         for _, skill in ipairs(skills) do
@@ -1970,12 +2085,15 @@ function RoomView.new(world)
         or not AIValue.isList(world.players) then return nil end
     local room = setmetatable({_world = world, _players = {}, _player_order = {}}, RoomView)
     facade_kinds[room] = "room"
+    local deferred = getmetatable(world) == "qsan.event_world_view"
     local function add(view)
-        if type(view) ~= "table" or type(view.object_name) ~= "string"
-            or view.object_name == "" or room._players[view.object_name] then return false end
-        room._players[view.object_name] = PlayerView.new(view)
-        room._players[view.object_name]._room = room
-        room._player_order[#room._player_order + 1] = view.object_name
+        if type(view) ~= "table" then return false end
+        local name = view.object_name
+        if type(name) ~= "string" or name == "" or room._players[name] then return false end
+        local player = PlayerView.new(view, deferred and view ~= world.self)
+        room._players[name] = player
+        player._room = room
+        room._player_order[#room._player_order + 1] = name
         return true
     end
     if not add(world.self) then return nil end
@@ -1983,8 +2101,13 @@ function RoomView.new(world)
         if not add(view) then return nil end
     end
     -- A fresh identity map belongs to this decision, never to a VM-global cache.
-    room._players[world.self.object_name]._hand_cards = world.hand_cards
-    room._card_locations = index_card_locations(room)
+    local viewer = room._players[world.self.object_name]
+    if deferred then
+        viewer._event_owner = true
+    else
+        viewer._hand_cards = world.hand_cards
+        room._card_locations = index_card_locations(room)
+    end
     return room
 end
 
@@ -2096,8 +2219,13 @@ function RoomView:getDiscardCards()
     return wrap_values(self._world.discard_pile, CardView.new)
 end
 
+local function card_locations(room)
+    if room._card_locations == nil then room._card_locations = index_card_locations(room) end
+    return room._card_locations
+end
+
 function RoomView:getCardOwner(card_id)
-    local located = self._card_locations[card_id]
+    local located = card_locations(self)[card_id]
     return located and located.owner and self._players[located.owner] or nil
 end
 
@@ -2107,12 +2235,12 @@ function RoomView:getCardPlace(card_id)
     if type(card_id) == "number" and card_id < 0 and card_id % 1 == 0 then
         return sgs.Player_PlaceUnknown
     end
-    local located = self._card_locations[card_id]
+    local located = card_locations(self)[card_id]
     return located and located.place or nil
 end
 
 function RoomView:isCardKnown(card_id)
-    if self._card_locations[card_id] ~= nil then return true end
+    if card_locations(self)[card_id] ~= nil then return true end
     -- A card the current question discloses is known even without a location.
     return self._ai ~= nil and self._ai:getChoiceCard(card_id) ~= nil
 end
@@ -2285,13 +2413,16 @@ SmartAIView.__index = function(self, key)
     return self.request[key]
 end
 
+local roster_alive_players = RoomView.getAlivePlayers
+local roster_new_player = PlayerView.new
 function SmartAIView.new(request)
     if type(request) ~= "table" or type(request.world_view) ~= "table"
         or type(request.world_view.self) ~= "table"
         or request.world_view.self.object_name ~= request.viewer then
         return nil
     end
-    physical_card_provenance.mark(request)
+    local deferred_event = getmetatable(request.world_view) == "qsan.event_world_view"
+    if not deferred_event then physical_card_provenance.mark(request) end
     local room = RoomView.new(request.world_view)
     if not room then return nil end
     local ai = setmetatable({
@@ -2374,21 +2505,9 @@ function SmartAIView.new(request)
     room._ai = ai
     ai._indexes = indexes
     ai.player._card_candidates = copy_value(indexes.candidates_by_card)
-    local own = {}
-    local function index_own(rows)
-        if not AIValue.isList(rows) then return end
-        for _, row in ipairs(rows) do
-            if type(row) == "table" and type(row.effective_id) == "number" then
-                own[row.effective_id] = copy_value(row)
-            end
-        end
+    if not deferred_event then
+        ai.player._own_card_rows = index_own_card_rows(request.world_view)
     end
-    index_own(request.world_view.hand_cards)
-    index_own(request.world_view.self.equips)
-    for _, pile in ipairs(request.world_view.self.piles or {}) do
-        if pile.open == true then index_own(pile.cards) end
-    end
-    ai.player._own_card_rows = own
     facade_kinds[ai] = "ai"
     -- Activate rebuilds relations from the prior completed planner before the
     -- current request's friend/enemy lists are materialized.
@@ -2398,11 +2517,24 @@ function SmartAIView.new(request)
             -- getEnemies(player) has a different legacy two-player predicate.
             ai.friends, ai.friends_noself, ai.enemies = AIList.asLuaTable(AIList.new({})), AIList.asLuaTable(AIList.new({})), AIList.asLuaTable(AIList.new({}))
             local row = (ai.world.mode_policy.relations or {})[request.viewer] or {}
-            for _, player in ipairs(room:getAlivePlayers()) do
-                local relation = row[player:objectName()]
+            local order = ai.world.alive_player_order
+            -- The native event just built this exact name-to-player index.
+            -- Preserve alive order, without copying the entire list into
+            -- another QList and asking each member for its name again.
+            local indexed = deferred_event and room.getAlivePlayers == roster_alive_players
+                and PlayerView.new == roster_new_player and rawget(PlayerView,"objectName") == nil
+                and AIValue.isList(order)
+            for _, entry in ipairs(indexed and order or room:getAlivePlayers()) do
+                local player, name
+                if indexed then
+                    name, player = entry, assert(room._players[entry], "unknown live player")
+                else
+                    player, name = entry, entry:objectName()
+                end
+                local relation = row[name]
                 if relation == "friend" then
                     ai.friends:append(player)
-                    if player:objectName() ~= request.viewer then ai.friends_noself:append(player) end
+                    if (indexed and name or player:objectName()) ~= request.viewer then ai.friends_noself:append(player) end
                 elseif relation == "enemy" then ai.enemies:append(player) end
             end
         else
@@ -2904,11 +3036,17 @@ function CandidateView:getAffectedTargets()
     return AIList.new(targets)
 end
 
--- Complete combinations are paged locally; missing data is never an empty page.
-function CandidateView:getTargetCombinations(offset, limit)
-    if self:hasCompleteCoverage() ~= true then return nil end
-    local rows = rawget(self, "_view").target_combinations
+local function completeTargetRows(candidate)
+    if candidate:hasCompleteCoverage() ~= true then return nil end
+    local rows = rawget(candidate, "_view").target_combinations
     if not AIValue.isList(rows) then return nil end
+    return rows
+end
+
+-- Complete combinations are paged locally; missing data is never an empty page.
+local function pagedTargetCombinations(self, offset, limit)
+    local rows = completeTargetRows(self)
+    if not rows then return nil end
     offset, limit = offset or 0, limit or 32
     assert(offset >= 0 and offset % 1 == 0 and limit >= 1 and limit <= 32
         and limit % 1 == 0, "invalid target page")
@@ -2918,9 +3056,17 @@ function CandidateView:getTargetCombinations(offset, limit)
     end
     return page, offset + #page < #rows and offset + #page or nil
 end
+CandidateView.getTargetCombinations = pagedTargetCombinations
+
+function CandidateView:hasTargetCombinations()
+    if self.getTargetCombinations ~= pagedTargetCombinations then
+        return self:getTargetCombinations() ~= nil
+    end
+    return completeTargetRows(self) ~= nil
+end
 
 -- Return (next names, may finish). Order is significant, including the empty prefix.
-function CandidateView:getTargetSelection(prefix)
+local function targetSelection(self, prefix)
     if not AIValue.isList(prefix) then return nil end
     local page, cursor = self:getTargetCombinations()
     if not page then return nil end
@@ -2943,6 +3089,29 @@ function CandidateView:getTargetSelection(prefix)
         if cursor then page, cursor = self:getTargetCombinations(cursor) else break end
     until false
     return next_names, finish
+end
+CandidateView.getTargetSelection = targetSelection
+
+-- The planner only needs membership of this ordered sequence. Keep the
+-- paged API for consumers that need the next legal names or override it.
+function CandidateView:hasTargetSequence(targets)
+    if self.getTargetSelection ~= targetSelection or self.getTargetCombinations ~= pagedTargetCombinations then
+        local _, finish = self:getTargetSelection(targets)
+        return finish
+    end
+    if not AIValue.isList(targets) then return nil end
+    local rows = completeTargetRows(self)
+    if not rows then return nil end
+    for _, row in ipairs(rows) do
+        if #row == #targets then
+            local matches = true
+            for index, name in ipairs(targets) do
+                if row[index] ~= name then matches = false break end
+            end
+            if matches then return true end
+        end
+    end
+    return false
 end
 
 function CandidateView:canTarget(player_name)
@@ -3015,11 +3184,45 @@ local conversion_scalar_aliases = {
     complete_coverage = "hasCompleteCoverage"
 }
 
+-- The engine binds this resolver to the issued ticket and active decision.
+-- Copies of the view share a result, while each gets its own writable lists.
+local conversion_target_fields = {
+    complete_coverage = true, feasible_with_no_target = true, affected_targets = true,
+    target_combinations = true, legal_targets = true, max_votes = true,
+    extra_target_count = true, extra_target_by_player = true, target_filter_empty = true
+}
+local conversion_target_results = setmetatable({}, {__mode = "k"})
+local deferred_conversion_targets = {__index = function(view, key)
+    if not conversion_target_fields[key] then return nil end
+    local resolve = rawget(view, "_resolve_conversion_targets")
+    local fields = conversion_target_results[resolve]
+    if fields == nil then
+        fields = resolve() or false
+        conversion_target_results[resolve] = fields
+    end
+    setmetatable(view, nil)
+    view._resolve_conversion_targets = nil
+    if fields then
+        for field, value in pairs(fields) do view[field] = copy_value(value) end
+    else
+        view.complete_coverage = false
+    end
+    return rawget(view, key)
+end}
+
 function ConversionView.new(view)
     local result = new_facade(ConversionView, view, conversion_scalar_aliases)
-    if result then facade_kinds[result] = "conversion" end
+    if result then
+        facade_kinds[result] = "conversion"
+        if type(rawget(view, "_resolve_conversion_targets")) == "function" then
+            setmetatable(view, deferred_conversion_targets)
+        end
+    end
     return result
 end
+
+ConversionView.hasCompleteCoverage = make_scalar_getter("complete_coverage")
+ConversionView.isFeasibleWithNoTarget = make_scalar_getter("feasible_with_no_target")
 
 ConversionView.getLegacyIdentityToken = CardView.getLegacyIdentityToken
 ConversionView.getLegacyStringKey = CardView.getLegacyStringKey
@@ -3102,6 +3305,7 @@ end
 ConversionView.getAffectedTargets = CandidateView.getAffectedTargets
 
 ConversionView.getTargetCombinations = CandidateView.getTargetCombinations
+ConversionView.hasTargetCombinations = CandidateView.hasTargetCombinations
 ConversionView.getTargetSelection = CandidateView.getTargetSelection
 
 -- Bind parameters to a fresh proposal. The ticket and source remain authority-owned.
@@ -3969,8 +4173,7 @@ end
 function SmartAIView:validateTargetSequence(candidate, targets)
     if not candidate or not AIValue.isList(targets) then return nil end
     if candidate:hasCompleteCoverage() == true then
-        local _, finish = candidate:getTargetSelection(targets)
-        return finish
+        return CandidateView.hasTargetSequence(candidate, targets)
     end
     -- Full enumeration can be incomplete while this one ordered sequence is
     -- provable. Query only an issued physical ticket; never relabel its coverage.
@@ -5062,6 +5265,16 @@ local function projected_card_rule(player, card)
     -- The viewer's own physical cards carry their limits and prohibitions.
     if type(row) == "table" and key and key:sub(1, 3) == "id:" and type(row.limits) == "table"
         and player:objectName() == (player._room and player._room._world.self.object_name) then
+        if getmetatable(row) == "qsan.owned_card_play_rules" then
+            local rules = row:_copy_play_rules()
+            rules.limits, rules.limits_hand, rules.prohibited = row.limits, row.limits_hand, row.prohibited
+            rules.analeptic_static_available = row.analeptic_static_available
+            rules.available = rawget(row, "available")
+            rules.target_mod_residue = rawget(row, "target_mod_residue")
+            rules.target_mod_distance = rawget(row, "target_mod_distance")
+            rules.target_mod_extra = rawget(row, "target_mod_extra")
+            return rules
+        end
         return {limits = row.limits, limits_hand = row.limits_hand, prohibited = row.prohibited,
             available = row.available, analeptic_static_available = row.analeptic_static_available,
             target_mod_residue = row.target_mod_residue,
@@ -9498,7 +9711,7 @@ local function install_required_raw_method(facade, method_name)
                         basis="visible_card; foreign_private_use_response_limitation_unobserved"}, method_name)
                 end
                 if method_name ~= "hasArmorEffect" then
-                    local index = rawget(self, "_skill_index")
+                    local index = rawget(self, "_skill_index") or deferred_skill_index(self)
                     if type(index) ~= "table" or type(index.by_name) ~= "table" or type(index.by_instance) ~= "table" then
                         ai_unsupported("public skill projection is unavailable", method_name)
                     end

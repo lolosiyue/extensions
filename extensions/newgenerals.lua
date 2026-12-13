@@ -1,25 +1,3 @@
--- A missing raw owner cannot pass hasSkill(), regardless of invalidity.
--- Live native lookup avoids repeated 50-seat Lua walks; positive hits keep all
--- original validity/flag/mark checks and traversal. No result is cached.
-local perf50_native_skill_scan = sgs.GetConfig("50PNativeSkillScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_SKILL_SCAN") == "0" then
-    perf50_native_skill_scan = false
-end
-local function perf50MayHaveSkillOwner(player, skill_name)
-    if not perf50_native_skill_scan or not player or player:getGameMode() ~= "50p" then return true end
-    -- Correct/prohibit callbacks expose Player, whose Lua API has no getRoom().
-    local room = sgs.Sanguosha:currentRoom()
-    if not room or room:getMode() ~= "50p" or not room.findPlayerBySkillName then return true end
-    if room:findPlayerByObjectName(player:objectName(), true) ~= player then return true end
-    -- A dead source can still supply a live card effect; keep its raw ownership.
-    if player:hasSkill(skill_name, true) then return true end
-    -- Roster players are direct Room children. Extra/stale Player children
-    -- require the original sibling traversal rather than an absence shortcut.
-    if room:getPlayers():length() ~= player:getSiblings(true):length() then return true end
-    return room:findPlayerBySkillName(skill_name, true) ~= nil
-end
--- End 50P raw-owner scan helper.
-
 local extension = sgs.Package("newgenerals", sgs.Package_GeneralPack)
 
 --统一进行语音绑定
@@ -204,6 +182,7 @@ on_effect = function(self, event, room, player, ctx)
 yaner = sgs.CreateTriggerSkillV2 {
 
 	name = "yaner",
+	triggerable_filter = {move_from = sgs.Player_PlaceHand},
 
 	events = sgs.CardsMoveOneTime,
 
@@ -4083,8 +4062,27 @@ keolhuiqi = sgs.CreateRuleSkillV2 {
 	frequency = sgs.Skill_Wake,
 	waked_skills = "keolxieju",
 	global = true,
+	-- TargetConfirmed is broadcast to the whole table. Tracking a target
+	-- is bookkeeping, not an awakening on every observer's notification.
+	triggerable_filter = { events = { sgs.EventPhaseChanging } },
+	on_record = function(self, event, room, player, ctx)
+		if event ~= sgs.TargetConfirmed or not player then return end
+		local use = ctx.original_data:toCardUse()
+		if not use.card or use.card:getTypeId() <= 0 or not use.to:contains(player) then return end
+		local viewers = sgs.SPlayerList()
+		for _, p in sgs.qlist(room:getAlivePlayers()) do
+			if p:getMark(self:objectName()) < 1 and p:hasSkill(self, true) then
+				viewers:append(p)
+			end
+		end
+		player:addMark("keolhuiqiTarget-Clear")
+		if viewers:length() > 0 then
+			room:setPlayerMark(player, "&keolhuiqi-Clear", 1, viewers)
+		end
+	end,
 	can_trigger = function(self, event, room, player, data)
-		if not player then return false end
+		if not player or event ~= sgs.EventPhaseChanging then return false end
+		if data:toPhaseChange().to ~= sgs.Player_NotActive then return false end
 		if player:getMark(self:objectName()) > 0 then return false end --legacy canWake
 		return self:objectName(), player
 	end,
@@ -4110,22 +4108,6 @@ keolhuiqi = sgs.CreateRuleSkillV2 {
 						room:changeMaxHpForAwakenSkill(wq, 0, self:objectName())
 						room:recover(wq, sgs.RecoverStruct(self:objectName(), wq))
 						room:acquireSkill(wq, "keolxieju")
-					end
-				end
-			end
-		elseif event == sgs.TargetConfirmed then
-			local use = data:toCardUse()
-			if use.card:getTypeId() > 0 then
-				local wqs = sgs.SPlayerList()
-				for _, p in sgs.qlist(room:getAlivePlayers()) do
-					if p:getMark(self:objectName()) < 1 and p:hasSkill(self, true) then
-						wqs:append(p)
-					end
-				end
-				for _, p in sgs.qlist(use.to) do
-					p:addMark("keolhuiqiTarget-Clear")
-					if wqs:length() > 0 then
-						room:setPlayerMark(p, "&keolhuiqi-Clear", 1, wqs)
 					end
 				end
 			end
@@ -4295,41 +4277,24 @@ create_card = function(self, request)
 end,
 }
 keolxieju = sgs.CreateTriggerSkillV2 {
-
 	name = "keolxieju",
-
 	view_as_skill = keolxiejuVS,
-
 	events = { sgs.TargetConfirmed },
-
-
-can_trigger = function(self, event, room, player, data)
-	if not (function(self, target)
-		return target and target:isAlive()
-	end)(self, player, room, event, player, data) then
+	can_trigger = function(self, event, room, player, data)
+		if not player or not player:isAlive() then return false end
+		local use = data:toCardUse()
+		if not use.card or use.card:getTypeId() <= 0 or not use.to:contains(player) then return false end
+		if player:hasSkill(self:objectName()) then return self:objectName() end
+		local owner = room:findPlayerBySkillName(self:objectName())
+		if owner then return self:objectName(), owner end
 		return false
-	end
-	if player and player:hasSkill(self:objectName()) then
-		return self:objectName()
-	end
-	local __skill_owner = room:findPlayerBySkillName(self:objectName())
-	if __skill_owner then
-		return self:objectName(), __skill_owner
-	end
-	return false
-end,
-on_effect = function(self, event, room, player, ctx)
-	return (function(self, event, player, data)
-		local room = player:getRoom()
-		if event == sgs.TargetConfirmed then
-			local use = data:toCardUse()
-			if use.card:getTypeId() > 0 then
-				for _, p in sgs.qlist(use.to) do
-					room:addPlayerMark(p, "keolxiejutar-Clear")
-				end
-			end
+	end,
+	on_effect = function(self, event, room, player, ctx)
+		local use = ctx.original_data:toCardUse()
+		if use.card and use.card:getTypeId() > 0 and use.to:contains(ctx.invoker) then
+			room:addPlayerMark(ctx.invoker, "keolxiejutar-Clear")
 		end
-	end)(self, event, ctx.invoker, ctx.original_data, room)
+		return false
 	end,
 }
 ol_ccxh:addSkills(keolxieju)
@@ -4680,6 +4645,7 @@ keol_sunhong:addSkill(keolxianbi)
 keolzenrun = sgs.CreateTriggerSkillV2 {
 
 	name = "keolzenrun",
+	triggerable_filter = {before_except_skill = "InitialHandCards"},
 
 	frequency = sgs.Skill_Frequent,
 
@@ -4687,12 +4653,13 @@ keolzenrun = sgs.CreateTriggerSkillV2 {
 
 
 can_trigger = function(self, event, room, player, data)
-	if not (function(self, target)
-		return target and target:isAlive()
-	end)(self, player, room, event, player, data) then
-		return false
+	if not player or not player:isAlive() then return false end
+	if event == sgs.BeforeCardsMove then
+		local move = data:toMoveOneTime()
+		if move.reason.m_skillName == "InitialHandCards" or move.to_place ~= sgs.Player_PlaceHand
+			or not move.from_places:contains(sgs.Player_DrawPile) then return false end
 	end
-	if player and player:hasSkill(self:objectName()) then
+	if player:hasSkill(self:objectName()) then
 		return self:objectName()
 	end
 	local __skill_owner = room:findPlayerBySkillName(self:objectName())
@@ -5299,12 +5266,22 @@ end,
 }
 keolgoude = sgs.CreateRuleSkillV2 {
 	name = "keolgoude",
+	triggerable_filter = {move_endpoint = true},
 	events = { sgs.EventPhaseChanging, sgs.CardsMoveOneTime, sgs.KingdomChanged, sgs.CardUsed },
 	frequency = sgs.Skill_NotFrequent,
 	view_as_skill = keolgoudevs,
 	global = true,
 	can_trigger = function(self, event, room, player, data)
 		if not (player and player:isAlive()) then return false end
+		if event == sgs.CardsMoveOneTime then
+			local move = data:toMoveOneTime()
+			if move.card_ids:length() ~= 1 then return false end
+			local lost = move.from and move.from:objectName() == player:objectName()
+				and move.reason.m_reason == sgs.CardMoveReason_S_REASON_DISMANTLE
+			local drawn = move.to and move.to:objectName() == player:objectName()
+				and bit32.band(move.reason.m_reason, sgs.CardMoveReason_S_MASK_BASIC_REASON) == sgs.CardMoveReason_S_REASON_DRAW
+			if not (lost or drawn) then return false end
+		end
 		return self:objectName(), player
 	end,
 	on_effect = function(self, event, room, player, ctx)
@@ -6618,6 +6595,7 @@ end,
 keolsaogu = sgs.CreateTriggerSkillV2 {
 
 	name = "keolsaogu",
+	triggerable_filter = {move_source = true},
 
 	view_as_skill = keolsaoguVS,
 
@@ -6627,12 +6605,13 @@ keolsaogu = sgs.CreateTriggerSkillV2 {
 
 
 can_trigger = function(self, event, room, player, data)
-	if not (function(self, target)
-		return target and target:isAlive()
-	end)(self, player, room, event, player, data) then
-		return false
+	if not player or not player:isAlive() then return false end
+	if event == sgs.CardsMoveOneTime then
+		local move = data:toMoveOneTime()
+		if not move.from or bit32.band(move.reason.m_reason, sgs.CardMoveReason_S_MASK_BASIC_REASON)
+			~= sgs.CardMoveReason_S_REASON_DISCARD then return false end
 	end
-	if player and player:hasSkill(self:objectName()) then
+	if player:hasSkill(self:objectName()) then
 		return self:objectName()
 	end
 	local __skill_owner = room:findPlayerBySkillName(self:objectName())
@@ -8358,12 +8337,14 @@ mobilesp_ganfuren = sgs.General(mobile_sp, "mobilesp_ganfuren", "shu", 3, false)
 mobileshushen = sgs.CreateTriggerSkillV2 {
 
 	name = "mobileshushen",
+	triggerable_filter = {target_owned = true},
 
 	events = { sgs.CardsMoveOneTime, sgs.HpRecover },
 
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		if event == sgs.CardsMoveOneTime and room:getTag("FirstRound"):toBool() then return false end
 		return self:objectName()
 	end
 	return false
@@ -10776,6 +10757,7 @@ end,
 xin2chuhai = sgs.CreateTriggerSkillV2 {
 
 	name = "xin2chuhai",
+	triggerable_filter = {move_to = sgs.Player_PlaceEquip},
 
 	shiming_skill = true,
 
@@ -11364,6 +11346,7 @@ end,
 fuhaisc = sgs.CreateTriggerSkillV2 {
 
 	name = "fuhaisc",
+	triggerable_filter = {target_owned = true},
 
 	events = { sgs.CardUsed, sgs.TargetSpecifying, sgs.CardsMoveOneTime, sgs.Death, sgs.CardResponded },
 
@@ -11372,6 +11355,7 @@ fuhaisc = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		if event == sgs.CardsMoveOneTime and data:toMoveOneTime().reason.m_skillName ~= self:objectName() then return false end
 		return self:objectName()
 	end
 	return false
@@ -13444,6 +13428,7 @@ ny_ol_yanruCard = sgs.CreateSkillCard {
 ny_ol_hezhong = sgs.CreateTriggerSkillV2 {
 
 	name = "ny_ol_hezhong",
+	triggerable_filter = {target_owned = true},
 
 	events = { sgs.CardsMoveOneTime, sgs.CardUsed },
 
@@ -13452,6 +13437,7 @@ ny_ol_hezhong = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		if event == sgs.CardsMoveOneTime and player:getHandcardNum() ~= 1 then return false end
 		return self:objectName()
 	end
 	return false
@@ -13631,6 +13617,7 @@ caoxiancaohua:addSkill(huamu)
 qianmeng = sgs.CreateTriggerSkillV2 {
 
 	name = "qianmeng",
+	triggerable_filter = {target_owned = true},
 
 	events = { sgs.CardsMoveOneTime },
 
@@ -13639,6 +13626,7 @@ qianmeng = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		if room:getTag("FirstRound"):toBool() then return false end
 		return self:objectName()
 	end
 	return false
@@ -14011,10 +13999,12 @@ end,
 keolzhuri = sgs.CreateRuleSkillV2 {
 	name = "keolzhuri",
 	view_as_skill = keolzhuriVS,
+	triggerable_filter = {move_active_target = true},
 	global = true,
 	events = { sgs.CardsMoveOneTime, sgs.EventPhaseEnd, sgs.EventPhaseChanging },
 	can_trigger = function(self, event, room, player, data)
 		if not player then return false end
+		if event == sgs.CardsMoveOneTime and player:getPhase() == sgs.Player_NotActive then return false end
 		return self:objectName(), player
 	end,
 	on_effect = function(self, event, room, player, ctx)
@@ -15692,6 +15682,7 @@ mobilemou_zhaoyun:addSkill(moujizhuo)
 --==[[协力]]==--（谋攻篇新机制）
 XLeffect = sgs.CreateRuleSkillV2 {
 	name = "XLeffect",
+	triggerable_filter = {move_target_marks = {"&XL_bingjin", "&XL_shucai"}},
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	events = { sgs.DamageComplete, sgs.CardsMoveOneTime, sgs.GameStart, sgs.CardUsed, sgs.CardResponded, sgs.BuryVictim, sgs.Dying },
@@ -17002,6 +16993,7 @@ mouhongyan_vsc = sgs.CreateFilterSkill {
 mouhongyan = sgs.CreateTriggerSkillV2 {
 
 	name = "mouhongyan",
+	triggerable_filter = {move_from = sgs.Player_PlaceHand},
 
 	waked_skills = "#mouhongyan_vsc",
 
@@ -20280,6 +20272,7 @@ end,
 mouxuanhuo = sgs.CreateTriggerSkillV2 {
 
 	name = "mouxuanhuo",
+	triggerable_filter = {target_owned = true},
 
 	view_as_skill = mouxuanhuoVS,
 
@@ -20288,6 +20281,9 @@ mouxuanhuo = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		local move = data:toMoveOneTime()
+		if move.to_place ~= sgs.Player_PlaceHand or not move.to
+			or move.to:getMark("&mXuan+#" .. player:objectName()) == 0 then return false end
 		return self:objectName()
 	end
 	return false
@@ -21325,6 +21321,7 @@ end,
 mouqicai = sgs.CreateTriggerSkillV2 {
 
 	name = "mouqicai",
+	triggerable_filter = {target_owned = true},
 
 	--frequency = sgs.Skill_Frequent,
 	events = { sgs.CardsMoveOneTime },
@@ -21334,6 +21331,12 @@ mouqicai = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		-- 斗地主在首次移牌时还要初始化模式标记。
+		if room:getMode() ~= "03_1v2" then
+			local move = data:toMoveOneTime()
+			if move.to_place ~= sgs.Player_DiscardPile and not move.from_places:contains(sgs.Player_DiscardPile)
+				and not (move.to_place == sgs.Player_PlaceHand and move.to and move.to:getMark("&mouQI") > 0) then return false end
+		end
 		return self:objectName()
 	end
 	return false
@@ -22666,6 +22669,7 @@ ren_zhangji = sgs.General(mobileren, "ren_zhangji", "qun", 3)
 renjishi = sgs.CreateTriggerSkillV2 {
 
 	name = "renjishi",
+	triggerable_filter = {before_move_from = sgs.Player_PlaceTable, target_owned = true},
 
 	frequency = sgs.Skill_Compulsory,
 
@@ -22674,6 +22678,10 @@ renjishi = sgs.CreateTriggerSkillV2 {
 
 can_trigger = function(self, event, room, player, data)
 	if player and player:isAlive() and player:hasSkill(self:objectName()) then
+		local move = data:toMoveOneTime()
+		if not move.from_places:contains(sgs.Player_PlaceTable)
+			and not (event == sgs.CardsMoveOneTime and move.to_place == sgs.Player_DiscardPile
+				and move.reason.m_reason == sgs.CardMoveReason_S_REASON_USE) then return false end
 		return self:objectName()
 	end
 	return false
@@ -23242,6 +23250,11 @@ on_effect = function(self, event, room, player, ctx)
 				if aps:length() < 2 then
 					return
 				end
+				-- 座次標籤不應耗盡牌堆。牌夠時保留原本的觀星流程與排序。
+				if room:getDrawPile():length() < aps:length() and room.askForNonLordSeatOrder then
+					room:askForNonLordSeatOrder(player, self:objectName(), "@mobile_tamo-seat")
+					return
+				end
 				local ids = room:getNCards(aps:length(), false)
 				local pt = {}
 				for i, id in sgs.qlist(ids) do
@@ -23638,17 +23651,19 @@ yan_lvfan:addSkill(yandiaodu)
 yandiancai = sgs.CreateTriggerSkillV2 {
 
 	name = "yandiancai",
+	triggerable_filter = {move_source = true},
 
 	events = { sgs.CardsMoveOneTime, sgs.EventPhaseEnd },
 
 
 can_trigger = function(self, event, room, player, data)
-	if not (function(self, target)
-		return target and target:isAlive()
-	end)(self, player, room, event, player, data) then
-		return false
+	if not player or not player:isAlive() then return false end
+	if event == sgs.CardsMoveOneTime then
+		local move = data:toMoveOneTime()
+		if not move.from or not (move.from_places:contains(sgs.Player_PlaceHand)
+			or move.from_places:contains(sgs.Player_PlaceEquip)) then return false end
 	end
-	if player and player:hasSkill(self:objectName()) then
+	if player:hasSkill(self:objectName()) then
 		return self:objectName()
 	end
 	local __skill_owner = room:findPlayerBySkillName(self:objectName())
@@ -24504,7 +24519,7 @@ lianpojxbf1 = sgs.CreateMaxCardsSkillV2 {
 	holder_selector = sgs.CorrectSkill_System,
 correct_func = function(self, ctx)
 	return (function(self, target)
-		if not perf50MayHaveSkillOwner(target, "lianpojx") then return 0 end
+		if sgs.largeRoomMayHaveSkillOwner and not sgs.largeRoomMayHaveSkillOwner(target, "lianpojx") then return 0 end
 		local hasr = { rebel = 0 }
 		for _, p in sgs.qlist(target:getAliveSiblings()) do
 			if p:hasSkill("lianpojx") then
@@ -24555,7 +24570,7 @@ correct_func = function(self, ctx)
 	local mt = ctx:getModType()
 	if mt == sgs.TargetModSkill_Residue then
 		return (function(self, from, card)
-		if not perf50MayHaveSkillOwner(from, "lianpojx") then return 0 end
+		if sgs.largeRoomMayHaveSkillOwner and not sgs.largeRoomMayHaveSkillOwner(from, "lianpojx") then return 0 end
 		local hasr = { rebel = 0 }
 		for _, p in sgs.qlist(from:getAliveSiblings(true)) do
 			if p:hasSkill("lianpojx") then
@@ -24605,7 +24620,7 @@ lianpojxbf3 = sgs.CreateAttackRangeSkillV2 {
 	holder_selector = sgs.CorrectSkill_System,
 correct_func = function(self, ctx)
 	return (function(self, target)
-		if not perf50MayHaveSkillOwner(target, "lianpojx") then return 0 end
+		if sgs.largeRoomMayHaveSkillOwner and not sgs.largeRoomMayHaveSkillOwner(target, "lianpojx") then return 0 end
 		local hasr = { rebel = 0 }
 		for _, p in sgs.qlist(target:getAliveSiblings(true)) do
 			if p:hasSkill("lianpojx") then
@@ -24651,7 +24666,7 @@ lianpojxbf4 = sgs.CreateProhibitSkillV2 {
 	is_prohibited = function(self, ctx)
 		local from, to, card = ctx:getFrom(), ctx:getTo(), ctx:getCard()
 		if card:isKindOf("Peach") and from ~= to then
-			if not perf50MayHaveSkillOwner(from, "lianpojx") then return false end
+			if sgs.largeRoomMayHaveSkillOwner and not sgs.largeRoomMayHaveSkillOwner(from, "lianpojx") then return false end
 			local hasr = { loyalist = 0 }
 			for _, p in sgs.qlist(from:getAliveSiblings()) do
 				if p:hasSkill("lianpojx") then
@@ -27449,6 +27464,7 @@ addToSkills(xdyifuvs)
 xdtianjie = sgs.CreateTriggerSkillV2 {
 
 	name = "xdtianjie",
+	triggerable_filter = {before_move_from = sgs.Player_PlaceDelayedTrick},
 
 	frequency = sgs.Skill_Compulsory,
 
@@ -27456,10 +27472,12 @@ xdtianjie = sgs.CreateTriggerSkillV2 {
 
 
 can_trigger = function(self, event, room, player, data)
-	if not (function(self, target)
-		return true
-	end)(self, player, room, event, player, data) then
-		return false
+	-- 天劫只记录判定区移到桌面的牌，普通发牌无需为每席结算一次技能。
+	if event == sgs.BeforeCardsMove then
+		local move = data:toMoveOneTime()
+		if move.to_place ~= sgs.Player_PlaceTable or not move.from_places:contains(sgs.Player_PlaceDelayedTrick) then
+			return false
+		end
 	end
 	if player and player:hasSkill(self:objectName()) then
 		return self:objectName()
@@ -27954,6 +27972,7 @@ end,
 wuqibingfaskill = sgs.CreateTriggerSkillV2 {
 
 	name = "_wuqibingfa",
+	triggerable_filter = {any_owned = "_wuqibingfa"},
 
 	view_as_skill = wuqibingfaskillvs,
 
@@ -29467,6 +29486,7 @@ end,
 chunqiubiskill = sgs.CreateTriggerSkillV2 {
 
 	name = "_chunqiubi",
+	triggerable_filter = {any_owned = "_chunqiubi"},
 
 	view_as_skill = chunqiubivs,
 
@@ -34000,6 +34020,7 @@ offuji_turn = sgs.CreateTriggerSkillV2 {
 -- track seat1 discard
 of_disc_watch = sgs.CreateTriggerSkillV2 {
 	name = "#of_disc_watch",
+	triggerable_filter = {move_source = true},
 	events = { sgs.CardsMoveOneTime },
 	frequency = sgs.Skill_Compulsory,
 	global = true,
@@ -36174,6 +36195,7 @@ sgs.LoadTranslationTable {
 	["information:mobile_shenlusu"] = "ᅟᅠ<i>“昔高帝区区欲尊事义帝而不获者，以项羽为害也。今之曹操，犹昔项羽，将军何由得为桓文乎？”</i>",
 	["mobile_tamo"] = "榻谟",
 	[":mobile_tamo"] = "遊戲開始時，你可以重新分配除主公外所有角色的座次。",
+	["@mobile_tamo-seat"] = "請依新座次順序點選角色。未選的角色按原座次排在後面，取消則保留原座次。",
 	["mobile_dingzou"] = "定州",
 	[":mobile_dingzou"] = "出牌階段限一次，你可以交給一名場上有牌的其他角色X張牌（X為其場上的牌數），然後獲得其場上的所有牌。",
 	["mobile_zhimeng"] = "智盟",

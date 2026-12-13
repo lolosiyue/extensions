@@ -349,6 +349,7 @@ ge_shenen = sgs.CreateTriggerSkillV2{
 ge_shenenbf1 = sgs.CreateMaxCardsSkillV2{
     name = "#ge_shenenbf1",
 	holder_selector = sgs.CorrectSkill_System,
+	gate = { "any.skill:ge_shenen" },
 	correct_func = function(self,ctx)
 		local target = ctx:getPrimary()
 		if not target then return 0 end
@@ -1170,9 +1171,11 @@ local function godexam_ensure_global_instances(room)
 end
 GodExamOnTrigger = sgs.CreateTriggerSkillV2{
 	name = "#GodExamOnTrigger",
+	triggerable_filter = {package = "godexam"},
 	events = {sgs.EventPhaseChanging,sgs.GameOver},
 	frequency = sgs.Skill_Compulsory,
 	global = true,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		godexam_ensure_global_instances(room)
 	end,
@@ -2520,6 +2523,8 @@ yl_huihun:clone(3,3):setParent(extension_yanluo)
 
 YanluoOnTrigger = sgs.CreateTriggerSkillV2{
 	name = "#YanluoOnTrigger",
+	triggerable_filter = {package = "BossYanluo"},
+	record_filter = {unless_room_tag = "godexam_globals_ensured"},
 	record_once = true,
 	events = {sgs.CardsMoveOneTime},
 	frequency = sgs.Skill_Compulsory,

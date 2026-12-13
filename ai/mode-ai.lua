@@ -49,27 +49,24 @@ end
 -- A player's flags and "-Clear" marks are cleared when its turn ends, "-PlayClear"
 -- marks when its Play phase ends, all marks at burial. Global_TurnCount is a
 -- broadcast mark, so the counts below only grow.
-local function lifecycle_epochs(world, kind)
-    local result = {}
-    local players = {world.self}
-    for _, player in ipairs(world.players or {}) do players[#players + 1] = player end
-    for _, view in ipairs(players) do
+local function lifecycle_epochs(world)
+    -- Turn marks and flags share an epoch. Read the projected row once and
+    -- build the membership index here, before the policy hook index exists.
+    local turns_by_name, plays_by_name = {}, {}
+    local function add(view)
+        local name = view.object_name
         local turns = tonumber(view.public_marks and view.public_marks.Global_TurnCount) or 0
-        -- Same host lifecycle as isolated-facades.lua lifecycle_epoch.
-        local in_turn = world.current_player == view.object_name
-            and world.current_phase ~= sgs.Player_NotActive
+        local in_turn = world.current_player == name and world.current_phase ~= sgs.Player_NotActive
         if type(view.turn_open) == "boolean" then in_turn = view.turn_open end
+        local in_play = in_turn and finite(world.current_phase) and world.current_phase <= sgs.Player_Play
+        if type(view.play_open) == "boolean" then in_play = view.play_open end
         local dead = view.alive == false and 1 or 0
-        if kind == "all_mark" then result[view.object_name] = dead
-        elseif kind == "play" then
-            local in_play = in_turn and finite(world.current_phase) and world.current_phase <= sgs.Player_Play
-            if type(view.play_open) == "boolean" then in_play = view.play_open end
-            result[view.object_name] = math.max(0, turns - (in_play and 1 or 0)) + dead
-        else
-            result[view.object_name] = math.max(0, turns - (in_turn and 1 or 0)) + dead
-        end
+        turns_by_name[name] = math.max(0, turns - (in_turn and 1 or 0)) + dead
+        plays_by_name[name] = math.max(0, turns - (in_play and 1 or 0)) + dead
     end
-    return result
+    add(world.self)
+    for _, view in ipairs(world.players or {}) do add(view) end
+    return turns_by_name, plays_by_name
 end
 
 local function policy_role(role, selector)
@@ -253,13 +250,16 @@ end
 -- The standard strategy uses the same observer minds and hook dispatcher as
 -- extension modes. Public role counts and observer evidence drive the fixed
 -- source policy; private foreign identities never enter the snapshot.
-local function alive_in_order(world)
+local function alive_in_order(world, players, index)
+    -- Reuse the current observer's immutable roster when available. Always
+    -- return a private list: role evaluation sorts its copy in place.
+    if not players then players, index = snapshot_players(world) end
     local result, seen = {}, {}
     for _, name in ipairs(world.alive_player_order or {}) do
-        local p = view_player(world, name)
+        local p = index[name]
         if p and p.alive then result[#result+1], seen[name] = p, true end
     end
-    for _, p in ipairs(snapshot_players(world)) do
+    for _, p in ipairs(players) do
         if p.alive and not seen[p.object_name] then result[#result+1] = p end
     end
     return result
@@ -314,7 +314,10 @@ local function standard_evaluate_roles(world, state)
         local row = role_row(state,p.object_name)
         if missing and p.role_visible and p.role=="lord" then row.lord=99999; row.loyalist=65535 end
     end
-    table.sort(players,function(a,b) return role_row(state,a.object_name).loyalist > role_row(state,b.object_name).loyalist end)
+    -- All live rows have just been initialized. Keep the original sort
+    -- and tie order without running the row initializer in the comparator.
+    local values = state.role_values
+    table.sort(players,function(a,b) return values[a.object_name].loyalist > values[b.object_name].loyalist end)
     local rebel, loyalist, renegade = 0,0,0
     state.explicit_renegade = false
     for _, p in ipairs(players) do
@@ -367,8 +370,8 @@ local function has_public_skill(player, name)
     return false
 end
 
-local function standard_lord(world)
-    for _, p in ipairs(alive_in_order(world)) do if p.lord or p.role_visible and p.role=="lord" then return p end end
+local function standard_lord(world, order)
+    for _, p in ipairs(order or alive_in_order(world)) do if p.lord or p.role_visible and p.role=="lord" then return p end end
 end
 
 local function lord_hp(lord)
@@ -393,7 +396,9 @@ local function standard_process(world, state, arg, update)
         return cache.value,cache.label,cache[arg and "value_estimates" or "label_estimates"] or {}
     end
     if arg==nil and cache.value~=nil and cache.label~=nil then return cache.value,cache.label,cache.estimates or {} end
-    local counts, lord = role_counts(world), standard_lord(world)
+    local counts = role_counts(world)
+    local order = alive_in_order(world)
+    local lord = standard_lord(world, order)
     local early=counts.rebel<1 and counts.loyalist>0 and 99 or counts.loyalist<1 and counts.rebel>1 and -99
     if early then
         local label=early==99 and "loyalist" or "rebel"
@@ -416,7 +421,7 @@ local function standard_process(world, state, arg, update)
         return value
     end
     local diff=(counts.loyalist+1-counts.rebel)*3
-    for _, player in ipairs(alive_in_order(world)) do
+    for _, player in ipairs(order) do
         local role, hp=known_role(player,state),player.hp
         if hp>4 and has_public_skill(player,"benghuai") then hp=4 end
         if role=="rebel" then
@@ -446,9 +451,7 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
     local target_role -- the fixed donor reads an unset global; preserve nil
 	--if type(to)~="userdata" then return 0 end
 	if to:objectName()==self.player:objectName() then return -3 end
-	local players = self.room:getAlivePlayers()
-	players:removeOne(self.player)
-	if players:length()<2 then
+	if self:otherCount()<2 then
 		if self.role~="renegade" and sgs.ai_role[to:objectName()]==sgs.ai_role[self.player:objectName()]
 		then return -1 else return 5 end
 	elseif self.player:getMark("revenge"..to:objectName())>0 then--报复仇恨
@@ -459,15 +462,12 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 		if self.lua_ai:isFriend(to) then return -2
 		elseif self.lua_ai:isEnemy(to) then return 5
 		elseif self.lua_ai:relationTo(to)==sgs.AI_Neutrality
-		and self.lua_ai:getEnemies():isEmpty() then return 4 end
+		and not self.lua_ai:hasEnemies() then return 4 end
 	elseif self.player:getMark("roleRobot")>0 then--添加点随机仇恨
 		self.player:removeMark("roleRobot")
 		if sgs.ai_role[to:objectName()]==sgs.ai_role[self.player:objectName()]
 		then return 4-to:getHp() end
 	end
-	-- Keep the original roster snapshot, but only convert it when the role
-	-- evaluation continues past the common predictable-role early returns.
-	players = sgs.QList2Table(players)
 	-- Use cached gameProcess. Forcing update=true here made every
 	-- objectiveLevel recompute defense for all alive players. updateIntention
 	-- refreshes all AIs via updatePlayers, so that was O(n^3) per intention
@@ -590,12 +590,7 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 		or sgs.playerRoles.loyalist+sgs.playerRoles.renegade<1 then return 5 end
 		if sgs.ai_role[to:objectName()]=="neutral" then
 			if sgs.playerRoles.rebel>0 then
-				local fn,en,rn = 1,0,0
-				for _,ap in sgs.qlist(self.player:getAliveSiblings())do
-					if sgs.ai_role[ap:objectName()]=="loyalist" then fn = fn+1
-					elseif sgs.ai_role[ap:objectName()]=="renegade" then rn = rn+1
-					elseif sgs.ai_role[ap:objectName()]=="rebel" then en = en+1 end
-				end
+				local fn,en,rn = self:sideCounts("loyalist", "rebel")
 				local rebelish = process:find("rebel",1,true)
 				local cr = sgs.getMode=="05p" or sgs.getMode=="07p" or sgs.getMode=="09p"
 				if fn+((cr or rebelish) and rn or 0)>=sgs.playerRoles.loyalist+((rebelish or cr) and sgs.playerRoles.renegade or 0)+1
@@ -610,7 +605,7 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 			and sgs.playerRoles.renegade==1
 			then return -1 end
 		end
-		self:sort(players,sgs.turncount<1 and "hp" or "chaofeng")
+		local players = self:sortedOthers(sgs.turncount<1 and "hp" or "chaofeng")
 		if sgs.playerRoles.rebel<1 then
 			if #players==2 and self.role=="loyalist" and to:getRole()~="lord" then return 5 end
 			if self.player:getRole()=="lord" and not self.player:hasFlag("stack_overflow_jijiang")
@@ -646,11 +641,7 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 			elseif sgs.playerRoles.rebel>1 then return to:getHp()-1 end
 			return sgs.isLordInDanger() and -1 or to:getHp()+1
 		end
-		local rn = 0
-		for _,p in ipairs(players)do
-			if sgs.ai_role[p:objectName()]=="rebel"
-			then rn = rn+1 end
-		end
+		local rn = self:otherRoleCount("rebel")
 		sgs.UnknownRebel = rn<sgs.playerRoles.rebel
 		if sgs.playerRoles.renegade<1 then
 			if sgs.ai_role[to:objectName()]=="loyalist" then return -2 end
@@ -673,12 +664,7 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 		if sgs.playerRoles.loyalist+sgs.playerRoles.renegade<1
 		then return to:getRole()=="lord" and 5 or -2 end
 		if sgs.ai_role[to:objectName()]=="neutral" then
-			local fn,en,rn = 1,0,0
-			for _,ap in sgs.qlist(self.player:getAliveSiblings())do
-				if sgs.ai_role[ap:objectName()]=="rebel" then fn = fn+1
-				elseif sgs.ai_role[ap:objectName()]=="renegade" then rn = rn+1
-				elseif sgs.ai_role[ap:objectName()]=="loyalist" then en = en+1 end
-			end
+			local fn,en,rn = self:sideCounts("rebel", "loyalist")
 			local loyalish = process:find("loyal",1,true)
 			local cr = sgs.getMode=="05p" or sgs.getMode=="07p" or sgs.getMode=="09p"
 			if fn+((cr or loyalish) and rn or 0)>=sgs.playerRoles.rebel+((cr or loyalish) and sgs.playerRoles.renegade or 0)
@@ -703,6 +689,11 @@ local function standard_objective_body(self,to,sgs,isRolePredictable,BeMan)
 	return 0
 end
 
+-- Some rules bundles load the built-in mode policy without extensions.
+local large_identity_mode = sgs.isLargeIdentityMode or function(mode)
+    return mode == "20p" or mode == "50p" or mode == "100p" or mode == "1000p"
+end
+
 local function standard_classical(world)
     local counts=role_counts(world)
     return world.mode_id=="50p" or (counts.lord or 0)+counts.loyalist+counts.rebel+counts.renegade>16
@@ -723,12 +714,6 @@ local function objective_context(world, state, process, shared)
     local estimates = {}
     local function estimate(key) estimates[key] = true end
     local wrapped, alive = {}, {}
-    local function list(items)
-        function items:removeOne(p) for i,v in ipairs(self) do if v==p then table.remove(self,i);return end end end
-        function items:length() return #self end
-        function items:isEmpty() return #self==0 end
-        return items
-    end
     local function mark_value(p,name)
         local offsets=state.strategy_mark_offsets and state.strategy_mark_offsets[p.object_name]
         local existing=state.strategy_marks and state.strategy_marks[p.object_name]
@@ -752,28 +737,35 @@ local function objective_context(world, state, process, shared)
         end
         return false
     end
-    for _,p in ipairs(snapshot_players(world)) do
-        local w={snapshot=p}
-        wrapped[p.object_name]=w
-        function w:objectName() return p.object_name end
-        function w:getHp() return p.hp end
-        function w:getMaxHp() return p.max_hp or p.hp end
-        function w:getHujia() return p.hujia or 0 end
-        function w:getRole() return p.lord and "lord" or p.role_visible and p.role or "unknown" end
-        function w:hasFlag(name) return flag_value(p,name) end
-        function w:getMark(name) return mark_value(p,name) end
-        function w:removeMark(name)
-            assert(p.object_name==world.self.object_name and (name=="roleRobot" or name:sub(1,7)=="revenge" and wrapped[name:sub(8)]),"invalid objective mark")
-            state.strategy_mark_offsets=state.strategy_mark_offsets or {}
-            local row=state.strategy_mark_offsets[p.object_name] or {}
-            row[name]=(row[name] or 0)-1
-            state.strategy_mark_offsets[p.object_name]=row
-        end
-        function w:getAliveSiblings()
-            local r={};for _,other in ipairs(alive) do if other~=self then r[#r+1]=other end end;return list(r)
-        end
+    -- One set of methods per scoring context. Only the projected seat row
+    -- belongs to each wrapper. No player state is shared between observers.
+    local methods = {}
+    function methods:objectName() return self.snapshot.object_name end
+    function methods:getHp() return self.snapshot.hp end
+    function methods:getMaxHp() return self.snapshot.max_hp or self.snapshot.hp end
+    function methods:getHujia() return self.snapshot.hujia or 0 end
+    function methods:getRole()
+        local p = self.snapshot
+        return p.lord and "lord" or p.role_visible and p.role or "unknown"
     end
-    for _,p in ipairs(alive_in_order(world)) do alive[#alive+1]=wrapped[p.object_name] end
+    function methods:hasFlag(name) return flag_value(self.snapshot,name) end
+    function methods:getMark(name) return mark_value(self.snapshot,name) end
+    function methods:removeMark(name)
+        local p = self.snapshot
+        assert(p.object_name==world.self.object_name and (name=="roleRobot" or name:sub(1,7)=="revenge" and wrapped[name:sub(8)]),"invalid objective mark")
+        state.strategy_mark_offsets=state.strategy_mark_offsets or {}
+        local row=state.strategy_mark_offsets[p.object_name] or {}
+        row[name]=(row[name] or 0)-1
+        state.strategy_mark_offsets[p.object_name]=row
+    end
+    local wrapper = {__index=methods}
+    local roster, index = shared and shared.players, shared and shared.index
+    if not roster then roster, index = snapshot_players(world) end
+    for _,p in ipairs(roster) do
+        wrapped[p.object_name]=setmetatable({snapshot=p},wrapper)
+    end
+    local order = alive_in_order(world, roster, index)
+    for _,p in ipairs(order) do alive[#alive+1]=wrapped[p.object_name] end
     local counts,composition_prior=role_counts(world)
     if composition_prior then estimate("mode.scenario_public_composition_prior") end
     local classical=standard_classical(world)
@@ -792,12 +784,22 @@ local function objective_context(world, state, process, shared)
         return arg and value or label
     end
     local_sgs.GetConfig=function(_,default) return default end -- identity mode only
-    local_sgs.getDefense=function(w)
-        local value,used=public_defense(world,w.snapshot)
-        for _,basis in ipairs(used) do estimate(basis) end
+    -- public_defense only reads this immutable seat projection. Replaying
+    -- its evidence is required on every comparator and every preview.
+    local defenses, defense_bases = {}, {}
+    local_sgs.getDefense=function(w, sort_estimates)
+        local value,used=defenses[w],defense_bases[w]
+        if value==nil then
+            value,used=public_defense(world,w.snapshot)
+            defenses[w],defense_bases[w]=value,used
+        end
+        for _,basis in ipairs(used) do
+            estimate(basis)
+            if sort_estimates then sort_estimates[basis]=true end
+        end
         return value
     end
-    local lord=standard_lord(world)
+    local lord=standard_lord(world, order)
     local_sgs.isLordHealthy=function()
         if not lord then return true end
         local hp=lord_hp(lord)
@@ -806,7 +808,21 @@ local function objective_context(world, state, process, shared)
     local_sgs.isLordInDanger=function() return lord~=nil and lord_hp(lord)<3 end
     local own=world.self
     local self={player=wrapped[own.object_name],role=state.owner_role or (own.role_visible and own.role or known_role(own,state)),room={},lua_ai={}}
-    function self.room:getAlivePlayers() local r={};for _,p in ipairs(alive) do r[#r+1]=p end;return list(r) end
+    -- One context belongs to one observer and one immutable roster. Objective
+    -- previews can consume marks, but never change the inferred roles or order.
+    local others, role_totals = {}, {}
+    for _,p in ipairs(alive) do
+        if p~=self.player then
+            others[#others+1]=p
+            local role=local_sgs.ai_role[p:objectName()]
+            role_totals[role]=(role_totals[role] or 0)+1
+        end
+    end
+    function self:otherCount() return #others end
+    function self:otherRoleCount(role) return role_totals[role] or 0 end
+    function self:sideCounts(own_role, other_role)
+        return 1+self:otherRoleCount(own_role), self:otherRoleCount(other_role), self:otherRoleCount("renegade")
+    end
     function self.room:getLord() return lord and wrapped[lord.object_name] end
     function self:getOverflow()
         local hand=assert(own.handcard_count,"unknown owner hand count")
@@ -817,7 +833,7 @@ local function objective_context(world, state, process, shared)
         if keji or skill("zaoyao") then m=hand end
         if (own.phase or 7)<6 and skill("yongsi") and not keji and not skill("conghui") then
             local kingdoms={};local count=0
-            for _,p in ipairs(alive_in_order(world)) do
+            for _,p in ipairs(order) do
                 local kingdom=p.kingdom
                 if not kingdom or kingdom=="" or kingdom=="unknown" then estimate("mode.objective_yongsi_public_kingdoms")
                 elseif not kingdoms[kingdom] then kingdoms[kingdom]=true;count=count+1 end
@@ -829,19 +845,29 @@ local function objective_context(world, state, process, shared)
         estimate("mode.objective_ignore_limit_unobserved")
         return hand-m
     end
-    function self:sort(players,key)
-        if #players<2 then return players end
+    -- All targets start from the same unsorted list. Preserve table.sort's
+    -- tie handling and replay its evidence for each independent preview.
+    local previous_sort
+    function self:sortedOthers(key)
+        if #others<2 then return others end
         estimate("mode.objective_public_defense_sort")
-        table.sort(players,function(a,b)
-            if key=="hp" then
-                local va,vb=a:getHp()+a:getHujia(),b:getHp()+b:getHujia()
-                if va~=vb then return va<vb end
-            end
-            return local_sgs.getDefense(a)<local_sgs.getDefense(b)
-        end)
-        return players
+        if not previous_sort or previous_sort.key~=key then
+            local order, used = {}, {}
+            for i,p in ipairs(others) do order[i]=p end
+            table.sort(order,function(a,b)
+                if key=="hp" then
+                    local va,vb=a:getHp()+a:getHujia(),b:getHp()+b:getHujia()
+                    if va~=vb then return va<vb end
+                end
+                return local_sgs.getDefense(a,used)<local_sgs.getDefense(b,used)
+            end)
+            previous_sort={key=key,order=order,estimates=used}
+        end
+        for basis in pairs(previous_sort.estimates) do estimate(basis) end
+        return previous_sort.order
     end
-    local function relation(to)
+    local camps={lord="court",loyalist="court",rebel="rebel"}
+    local function compute_relation(to)
         if to==wrapped[world.self.object_name] then return "friend" end
         local facts=mode_facts(world)
         local kind=facts.legacy_relation_kind
@@ -925,23 +951,53 @@ local function objective_context(world, state, process, shared)
         end
         if a=="renegade" then return b=="lord" and "friend" or "neutral" end
         if b=="renegade" then return "neutral" end
-        local camps={lord="court",loyalist="court",rebel="rebel"}
         return camps[a] and camps[b] and (camps[a]==camps[b] and "friend" or "enemy") or "neutral"
+    end
+    -- isFriend, isEnemy, neutrality and hasEnemies probe the same observer
+    -- relation. Keep its evidence for each separate objective query.
+    local relations, evidence = {}, {}
+    local identity = mode_facts(world).legacy_relation_kind=="identity_balance"
+    local function relation(to)
+        local value=relations[to]
+        -- The native identity family has a single possible evidence key.
+        -- Keep its visibility check on each query, including hasEnemies,
+        -- without allocating an evidence table for every seat.
+        if identity then
+            if not value then
+                value=compute_relation(to)
+                relations[to]=value
+            elseif to~=self.player and not to.snapshot.role_visible then
+                estimate("mode.objective_predictable_hidden_role")
+            end
+            return value
+        end
+        if not value then
+            local outer=estimates
+            estimates={}
+            value=compute_relation(to)
+            relations[to],evidence[to]=value,estimates
+            estimates=outer
+        end
+        for key in pairs(evidence[to]) do estimate(key) end
+        return value
     end
     function self.lua_ai:isFriend(to) return to==wrapped[world.self.object_name] or relation(to)=="friend" end
     function self.lua_ai:isEnemy(to) return relation(to)=="enemy" end
     function self.lua_ai:relationTo(to) return relation(to) end
-    -- Relations read only inferred roles, which no objective query writes, so one
-    -- enemy list serves the whole context; its estimates replay on every call.
+    -- The objective only asks whether there is an enemy. Still visit every
+    -- player on the first query to collect the same visibility estimates.
     local enemies
-    function self.lua_ai:getEnemies()
+    function self.lua_ai:hasEnemies()
         if not enemies then
             local outer=estimates;estimates={}
-            local r={};for _,p in ipairs(alive) do if p~=self.player and relation(p)=="enemy" then r[#r+1]=p end end
-            enemies={players=r,estimates=estimates};estimates=outer
+            local found=false
+            for _,p in ipairs(alive) do
+                if p~=self.player and relation(p)=="enemy" then found=true end
+            end
+            enemies={found=found,estimates=estimates};estimates=outer
         end
         for key in pairs(enemies.estimates) do estimates[key]=true end
-        local r={};for i,p in ipairs(enemies.players) do r[i]=p end;return list(r)
+        return enemies.found
     end
     local function predictable() return classical end
     local function be_man(_,p) return p end
@@ -950,8 +1006,7 @@ local function objective_context(world, state, process, shared)
         shared.rebind=function(next_state)
             state,estimates=next_state,{}
             if composition_prior then estimate("mode.scenario_public_composition_prior") end
-            local_sgs.roleValue=state.role_values or {}
-            for name in pairs(wrapped) do local_sgs.roleValue[name]=local_sgs.roleValue[name] or {loyalist=0,renegade=0} end
+            -- roleValue was populated once on the private preview copy.
             local_sgs.UnknownRebel=state.unknown_rebel
             return self,wrapped,local_sgs,predictable,be_man,estimates
         end
@@ -987,6 +1042,7 @@ local function standard_refresh_relations(world,state,to_use_count,refresh_proce
         and state.inferred_roles and state.inferred_roles[world.self.object_name]~=own_role and own_role~="lord" then
         standard_adjust_roles(world,state)
     end
+    local scoring={}
     local self,wrapped,local_sgs,predictable,_,estimates=objective_context(world,state,state.cached_process)
     local row,neutral,enemies={},{},0
     for _,p in ipairs(alive_in_order(world)) do
@@ -995,7 +1051,7 @@ local function standard_refresh_relations(world,state,to_use_count,refresh_proce
         if predictable() then
             relation=name==world.self.object_name and "friend" or self.lua_ai:relationTo(wrapped[name])
         else
-            local value,used=standard_objective(world,name,state,state.cached_process)
+            local value,used=standard_objective(world,name,state,state.cached_process,scoring)
             relation=value<0 and "friend" or value>0 and "enemy" or "neutral"
             for key in pairs(used) do estimates[key]=true end
         end
@@ -1089,6 +1145,7 @@ local function standard_update_players(world,state,to_use_count,update)
         end
     end
     if state.adjust_role_inferred then estimates["mode.adjust_hidden_role_inference"]=true end
+    local scoring={}
     local self,wrapped,local_sgs,_,_,used=objective_context(world,state,state.cached_process)
     local row,neutral,friends,friends_noself,enemies={},{},{},{},{}
     for _,p in ipairs(alive_in_order(world)) do
@@ -1100,7 +1157,7 @@ local function standard_update_players(world,state,to_use_count,update)
             elseif self.lua_ai:isEnemy(wrapped[name]) then relation="enemy"
             elseif self.lua_ai:relationTo(wrapped[name])==local_sgs.AI_Neutrality then relation="neutral" end
         else
-            local value,branches=standard_objective(world,name,state,state.cached_process)
+            local value,branches=standard_objective(world,name,state,state.cached_process,scoring)
             assert(finite(value),"invalid updatePlayers objective")
             relation=value<0 and "friend" or value>0 and "enemy" or "neutral"
             for key in pairs(branches) do estimates[key]=true end
@@ -1373,21 +1430,29 @@ local function clone_value(value, seen)
     if seen[value] then return seen[value] end
     local copy = {}
     seen[value] = copy
-    for key, item in pairs(value) do copy[clone_value(key, seen)] = clone_value(item, seen) end
+    -- Role matrices contain mostly primitive leaves. Keep the same walk
+    -- and alias map, recursing only when an actual table needs copying.
+    for key, item in pairs(value) do
+        local k = type(key)=="table" and clone_value(key,seen) or key
+        copy[k] = type(item)=="table" and clone_value(item,seen) or item
+    end
     return copy
 end
 
--- An objective query writes only role_values (default rows), the mark offsets,
--- unknown_rebel and cached_process; a copy shares every other field read-only.
-local function objective_query_state(state)
-    local copy={}
-    for key,value in pairs(state) do copy[key]=value end
-    if state.role_values then
-        copy.role_values={}
-        for name,row in pairs(state.role_values) do copy.role_values[name]=row end
+-- The first preview fills missing role rows in the private objective_base.
+-- The scoring body only reads them. Keep all mutable query data per target.
+local function objective_query_state(state, shared)
+    -- Only the built-in preview uses this private overlay. The scoring body
+    -- reads named fields and writes its own uncertainty, offsets and cache.
+    -- Actual objective requests and extension hooks still receive plain data.
+    local copy=setmetatable({}, shared.preview)
+    if state.strategy_mark_offsets then
+        copy.strategy_mark_offsets=clone_value(state.strategy_mark_offsets)
     end
-    copy.strategy_mark_offsets=clone_value(state.strategy_mark_offsets)
-    copy.cached_process=clone_value(state.cached_process)
+    -- The built-in scoring body only reads the completed process through
+    -- gameProcess(). An incomplete cache can still be populated independently.
+    local cache=state.cached_process
+    if not cache or cache.value==nil or cache.label==nil then copy.cached_process=clone_value(cache) end
     return copy
 end
 
@@ -1415,15 +1480,14 @@ end
 -- Completed public flag clears survive subsequent policy rejection. Each viewer
 -- independently acknowledges the monotonic native epochs before any query reads
 -- its shadow flags. Replacing one cloned mind commits clear+ack atomically.
-local function synchronize_mark_mind(world,epoch_key,mark_names)
-    local epochs=lifecycle_epochs(world,epoch_key=="strategy_play_clear_epochs" and "play" or "turn")
+local function synchronize_mark_mind(world,epoch_key,mark_names,epochs,roster)
     assert(type(epochs)=="table" and getmetatable(epochs)==nil,"invalid play-clear epochs")
     local original=mind(world.mode_id,world.self.object_name)
     local applied=original[epoch_key] or {}
     local state
     for name,epoch in pairs(epochs) do
         local previous=applied[name] or 0
-        assert(view_player(world,name) and finite(epoch) and epoch%1==0 and epoch>=previous,"invalid play-clear epoch")
+        assert(roster[name] and finite(epoch) and epoch%1==0 and epoch>=previous,"invalid play-clear epoch")
         if epoch>previous then
             state=state or clone_value(original)
             local marks=state.strategy_marks and state.strategy_marks[name]
@@ -1435,11 +1499,31 @@ local function synchronize_mark_mind(world,epoch_key,mark_names)
         minds[world.mode_id][world.self.object_name]=state;generation=generation+1
     end
 end
+-- A live seat with a zero turn counter has exactly zero turn and play
+-- epochs, whether or not either phase is open. Inspect the current
+-- observer's projected marks on every event. The moment an acknowledgment
+-- exists or a counter can be nonzero, run the full validation and clear.
+local function no_clear_epochs(world)
+    if getmetatable(world)~="qsan.event_world_view" or standard_modes[world.mode_id]~="identity" then return false end
+    local state=mind(world.mode_id,world.self.object_name)
+    if state.strategy_play_clear_epochs~=nil or state.strategy_turn_clear_epochs~=nil
+        or state.strategy_flag_clear_epochs~=nil then return false end
+    local function initial(view)
+        local marks=view.public_marks
+        return type(view.object_name)=="string" and view.alive==true and type(marks)=="table"
+            and (marks.Global_TurnCount or 0)==0
+    end
+    if not initial(world.self) then return false end
+    for _,view in ipairs(world.players) do if not initial(view) then return false end end
+    return true
+end
+
 local function synchronize_flag_mind(world)
-    synchronize_mark_mind(world,"strategy_play_clear_epochs",{"yhpodi_to-PlayClear","anliao_to-PlayClear"})
-    synchronize_mark_mind(world,"strategy_turn_clear_epochs",{"AI_fangjian-Clear","AI_do_not_invoke_s2_longwei-Clear","luochongChosen-Clear"})
-    local epochs = lifecycle_epochs(world, "flag")
-    local _, roster = snapshot_players(world)
+    if no_clear_epochs(world) then return snapshot_players(world) end
+    local epochs, play_epochs = lifecycle_epochs(world)
+    local players, roster = snapshot_players(world)
+    synchronize_mark_mind(world,"strategy_play_clear_epochs",{"yhpodi_to-PlayClear","anliao_to-PlayClear"},play_epochs,roster)
+    synchronize_mark_mind(world,"strategy_turn_clear_epochs",{"AI_fangjian-Clear","AI_do_not_invoke_s2_longwei-Clear","luochongChosen-Clear"},epochs,roster)
     for name, epoch in pairs(epochs) do
         assert(type(name) == "string" and roster[name] and finite(epoch) and epoch >= 0
             and epoch <= 9007199254740991 and epoch % 1 == 0, "invalid strategy flag-clear epoch")
@@ -1455,7 +1539,7 @@ local function synchronize_flag_mind(world)
             "regressed strategy flag-clear epoch")
         if epoch > previous then changed[#changed+1] = name end
     end
-    if #changed == 0 then return end
+    if #changed == 0 then return players, roster end
     local state = clone_value(original)
     state.strategy_flags = state.strategy_flags or {}
     state.strategy_flags_cleared = state.strategy_flags_cleared or {}
@@ -1469,6 +1553,7 @@ local function synchronize_flag_mind(world)
         "invalid synchronized flag state")
     minds[world.mode_id][world.self.object_name] = state
     generation = generation + 1
+    return players, roster
 end
 
 -- Extension query hooks receive a read-only primitive view. The fixed standard
@@ -1494,7 +1579,8 @@ end
 function sgs.evaluateModeAI(world, options, state_override)
     -- Internal prepared-prefix evaluation must never temporarily publish its
     -- shadow into minds, or acknowledge clears on behalf of that shadow.
-    if state_override==nil then synchronize_flag_mind(world)
+    local players, index
+    if state_override==nil then players, index = synchronize_flag_mind(world)
     else assert(not base_mode(world) and type(state_override)=="table",
         "prepared policy evaluation requires a legacy managed mode") end
     local policy = policies[world.mode_id]
@@ -1533,7 +1619,12 @@ function sgs.evaluateModeAI(world, options, state_override)
     end
     local state = state_override or mind(world.mode_id, world.self.object_name)
     if standard_modes[world.mode_id] == "identity" then
-        state = clone_value(state)
+        -- A completed built-in query only reads the observer mind. Initialization
+        -- and refresh still work on a detached copy and publish only on success.
+        if not (state.inferred_roles and state.relation_row and state.cached_process
+            and state.cached_process.value~=nil and state.cached_process.label~=nil) then
+            state = clone_value(state)
+        end
         if not state.inferred_roles then standard_evaluate_roles(world,state) end
         result.standard_identity = true
         result.estimated_branches = {"mode.observer_local_role_evidence"}
@@ -1546,8 +1637,10 @@ function sgs.evaluateModeAI(world, options, state_override)
     end
     result.explicit_renegade = state.explicit_renegade == true
     local query_state = readonly(state)
-    local players, index = snapshot_players(world)
+    if not players then players, index = snapshot_players(world) end
     result.strategy_flags = clone_value(state.strategy_flags or {})
+    -- Built-in overlays below already own a detached copy. A failed hook
+    -- still returns this same unadjusted projection.
     result.strategy_marks = clone_value(state.strategy_marks or {})
     result.strategy_flags_cleared = clone_value(state.strategy_flags_cleared or {})
     result.role_values = clone_value(state.role_values or {})
@@ -1593,28 +1686,82 @@ function sgs.evaluateModeAI(world, options, state_override)
             end
         end
     end
-    local objectives = {}
-    -- Every target is scored against the same state: copy it once, share one context.
+    -- The three possible outcomes are a finite score, an invalid supplied
+    -- value, or no value. Keep nil for the last case so team inference still
+    -- runs. A rejected or out-of-range score retains its original zero.
+    local objectives, invalid_score = {}, {}
     local objective_base, objective_shared
+    -- Only the fixed, read-only objective previews qualify. With both
+    -- camps still in play a hidden non-lord inferred neutral has no
+    -- target-specific tie break in the classical identity body. A controller
+    -- or a revenge mark can still distinguish it. Keep the first successful
+    -- preview and its evidence local to this one viewer and snapshot.
+    local own, counts = world.self, world.role_counts
+    local group_neutral = viewer_only and result.standard_identity and not result.error
+        and getmetatable(world)=="qsan.event_world_view"
+        and large_identity_mode(world.mode_id)
+        and mode_facts(world).legacy_relation_kind=="identity_balance"
+        and counts and counts.loyalist>=1 and counts.rebel>=1 and standard_classical(world)
+        and state.inferred_roles and state.cached_process and state.cached_process.label~=nil
+        and state.cached_process.value~=nil
+    local neutral_preview
+    local function same_neutral_inputs(to)
+        if not group_neutral or to==own or not to.alive or to.lord or to.role_visible
+            or own.controller==to.object_name or state.inferred_roles[to.object_name]~="neutral" then
+            return false
+        end
+        local key="revenge"..to.object_name
+        local marks=state.strategy_marks and state.strategy_marks[own.object_name]
+        local offsets=state.strategy_mark_offsets and state.strategy_mark_offsets[own.object_name]
+        return not (own.public_marks and own.public_marks[key] or marks and marks[key] or offsets and offsets[key])
+    end
+    local objective_estimates={}
+    for _,key in ipairs(result.estimated_branches or {}) do objective_estimates[key]=true end
     for _, to in ipairs(players) do
-        local process = {value=result.game_process, label=result.process_label}
         local role_policy=world.self.role_visible and policy and policy.roles[world.self.role]
         local builtin=(role_policy and role_policy.objective or policy and policy.objective)==standard_objective
         local accepted,value,extra,hook_error
         if builtin then
-            objective_base=objective_base or clone_value(state)
-            objective_shared=objective_shared or {}
-            accepted,value,extra=pcall(standard_objective,world,to.object_name,
-                objective_query_state(objective_base),process,objective_shared)
-            if not accepted then hook_error="objective_hook" end
-            if accepted then
-                local seen={};for _,key in ipairs(result.estimated_branches or {}) do seen[key]=true end
-                for key in pairs(extra or {}) do if not seen[key] then result.estimated_branches[#result.estimated_branches+1]=key end end
+            if not objective_base then
+                -- The objective body reads role scores. Missing rows are
+                -- initialized in this preview map only, never in the mind.
+                objective_base={}
+                for key,item in pairs(state) do objective_base[key]=item end
+                objective_base.role_values=setmetatable({}, {__index=state.role_values or {}})
+                objective_shared={players=players,index=index,preview={__index=objective_base},
+                    process={value=result.game_process,label=result.process_label}}
             end
-        else accepted,value,extra,hook_error=invoke(policy,"objective",world,to.object_name,query_state,process) end
+            local equivalent=same_neutral_inputs(to)
+            if equivalent and neutral_preview then
+                accepted,value,extra=true,neutral_preview.value,neutral_preview.estimates
+            else
+                accepted,value,extra=pcall(standard_objective,world,to.object_name,
+                    objective_query_state(objective_base,objective_shared),objective_shared.process,objective_shared)
+                if not accepted then
+                    hook_error="objective_hook"
+                    group_neutral=false
+                elseif equivalent and finite(value) then
+                    neutral_preview={value=value,estimates=extra}
+                end
+            end
+            if accepted then
+                for key in pairs(extra or {}) do
+                    if not objective_estimates[key] then
+                        result.estimated_branches[#result.estimated_branches+1]=key
+                        objective_estimates[key]=true
+                    end
+                end
+            end
+        else
+            local process={value=result.game_process, label=result.process_label}
+            accepted,value,extra,hook_error=invoke(policy,"objective",world,to.object_name,query_state,process)
+        end
         if hook_error then fail(hook_error) end
-        objectives[to.object_name] = {valid=accepted and finite(value) and (builtin or value >= -5 and value <= 5),
-            supplied=not accepted or value ~= nil, value=value}
+        if accepted and finite(value) and (builtin or value >= -5 and value <= 5) then
+            objectives[to.object_name]=value
+        elseif not accepted or value~=nil then
+            objectives[to.object_name]=invalid_score
+        end
     end
     local relation_sources = viewer_only and {world.self} or players
     for _, from in ipairs(relation_sources) do
@@ -1626,7 +1773,14 @@ function sgs.evaluateModeAI(world, options, state_override)
                 or from.controller and from.controller ~= "" and from.controller == to.controller then
                 relation = "friend"
             else
-                local accepted, value, _, hook_error = invoke(policy, "relation", world, from.object_name, to.object_name, query_state)
+                local accepted, value, _, hook_error
+                if result.standard_identity and from.object_name==world.self.object_name and policy.relation==standard_relation then
+                    -- Both IDs come from this roster. standard_relation's self
+                    -- branch returns exactly this row, including nil on a miss.
+                    accepted, value = true, state.relation_row and state.relation_row[to.object_name]
+                else
+                    accepted, value, _, hook_error = invoke(policy, "relation", world, from.object_name, to.object_name, query_state)
+                end
                 if hook_error then fail(hook_error) end
                 if accepted and valid_relations[value] then relation = value
                 elseif accepted and value == nil then
@@ -1639,8 +1793,8 @@ function sgs.evaluateModeAI(world, options, state_override)
                         -- Legacy objectiveLevel also defines friends/enemies. A score is
                         -- viewer-relative; never transpose it into another player's row.
                         local score = objectives[to.object_name]
-                        if score.valid then
-                            relation = score.value < 0 and "friend" or score.value > 0 and "enemy" or "neutral"
+                        if score~=nil and score~=invalid_score then
+                            relation = score < 0 and "friend" or score > 0 and "enemy" or "neutral"
                         end
                     end
                 end
@@ -1655,7 +1809,7 @@ function sgs.evaluateModeAI(world, options, state_override)
     for _, to in ipairs(players) do
         local value = scores[result.relations[world.self.object_name][to.object_name]]
         local score = objectives[to.object_name]
-        if score.supplied then value = score.valid and score.value or 0 end
+        if score~=nil then value = score==invalid_score and 0 or score end
         if result.standard_identity then
             if world.self.controller==to.object_name and to.object_name~=world.self.object_name then value=-2 end
         elseif world.self.controller and world.self.controller ~= "" and world.self.controller == to.controller then value = -2 end
@@ -1663,7 +1817,6 @@ function sgs.evaluateModeAI(world, options, state_override)
     end
     if result.standard_identity and not result.error then
         minds[world.mode_id][world.self.object_name]=state
-        result.strategy_marks=clone_value(state.strategy_marks or {})
         for name,marks in pairs(result.strategy_marks) do
             local p=view_player(world,name)
             for mark,amount in pairs(marks) do

@@ -6281,6 +6281,7 @@ end
 
 kezhuanYing = sgs.CreateRuleSkillV2 {
 	name = "#kezhuanYing",
+	triggerable_filter = {move_to = sgs.Player_DiscardPile},
 	frequency = sgs.Skill_Compulsory,
 	events = { sgs.CardsMoveOneTime },
 	global = true,
@@ -7886,6 +7887,11 @@ kezhuanjiemeng = sgs.CreateDistanceSkillV2 {
 		if not from or from:getKingdom() ~= "qun" then
 			return false
 		end
+		-- A borrowed lord skill still needs a real holder. Include the source
+		-- in the check and keep the full path for a dead source.
+		local key = skill:objectName()
+		if from:isAlive() and from.anyLivingSiblingOwns and not key:find("#", 2, true)
+			and not from:anyLivingSiblingOwns(key) then return false end
 		local yes, num = false, 0
 		local tos = from:getAliveSiblings()
 		tos:append(from)

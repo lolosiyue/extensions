@@ -22857,8 +22857,14 @@ s3_jxwj_dunwei = sgs.CreateTriggerSkillV2{
 	frequency = sgs.Skill_Frequent,
 	global = true,
 	events = {sgs.EventPhaseChanging, sgs.EventPhaseStart, sgs.CardsMoveOneTime},
+	triggerable_filter = {move_endpoint = true, any_owned = "s3_jxwj_dunwei"},
 	can_trigger = function(skill, event, room, player, data)
 		if not player then return false end
+		if event == sgs.CardsMoveOneTime then
+			if player:getPhase() ~= sgs.Player_Play then return false end
+			local move = data:toMoveOneTime()
+			if not move.from or move.from:objectName() ~= player:objectName() then return false end
+		end
 		for _, owner in sgs.qlist(room:findPlayersBySkillName(skill:objectName())) do
 			local iid = 0
 			for _, id in sgs.list(owner:getValidSkillInstanceIds(skill:objectName())) do iid = id break end

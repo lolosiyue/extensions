@@ -897,8 +897,10 @@ ai_card_use.MobileAnxuCard = function(self, card, use, request)
 
 	--friend获得enemy的牌
 	for _,friend in ipairs(self.friends_noself)do
-		if not self:canDraw(friend) or ZishuEffect(friend)<=0 then continue end
-		local n = 2+ZishuEffect(friend)
+		if not self:canDraw(friend) then continue end
+		local bonus = ZishuEffect(friend)
+		if bonus <= 0 then continue end
+		local n = 2 + bonus
 		for _,enemy in ipairs(self.enemies)do
 			if not self:doDisCard(enemy,"he",true) or friend:getHandcardNum()+n>enemy:getHandcardNum() then continue end
 			use.card = select_card(self,card,"MobileAnxuCard")
@@ -920,8 +922,10 @@ ai_card_use.MobileAnxuCard = function(self, card, use, request)
 
 	--friend获得中立角色的牌
 	for _,friend in ipairs(self.friends_noself)do
-		if not self:canDraw(friend) or ZishuEffect(friend)<=0 then continue end
-		local n = 2+ZishuEffect(friend)
+		if not self:canDraw(friend) then continue end
+		local bonus = ZishuEffect(friend)
+		if bonus <= 0 then continue end
+		local n = 2 + bonus
 		for _,p in sgs.qlist(self.room:getOtherPlayers(friend))do
 			if self:isFriend(p) or self:isEnemy(p) or not self:doDisCard(p,"he",true) or friend:getHandcardNum()+n>p:getHandcardNum() then continue end
 			use.card = select_card(self,card,"MobileAnxuCard")
@@ -946,8 +950,10 @@ ai_card_use.MobileAnxuCard = function(self, card, use, request)
 	friends = sgs.reverse(friends)
 
 	for _,friend in ipairs(self.friends_noself)do
-		if not self:canDraw(friend) or ZishuEffect(friend)<=0 then continue end
-		local n = 2+ZishuEffect(friend)
+		if not self:canDraw(friend) then continue end
+		local bonus = ZishuEffect(friend)
+		if bonus <= 0 then continue end
+		local n = 2 + bonus
 		for _,fri in ipairs(friends)do
 			if friend:objectName()==fri:objectName() then continue end
 			if self:doDisCard(fri,"he",true) and friend:getHandcardNum()+n>fri:getHandcardNum() then
@@ -971,8 +977,10 @@ ai_card_use.MobileAnxuCard = function(self, card, use, request)
 		end
 	end
 	for _,friend in ipairs(self.friends_noself)do
-		if not self:canDraw(friend) or ZishuEffect(friend)<=0 then continue end
-		local n = 2+ZishuEffect(friend)
+		if not self:canDraw(friend) then continue end
+		local bonus = ZishuEffect(friend)
+		if bonus <= 0 then continue end
+		local n = 2 + bonus
 		for _,fri in ipairs(friends)do
 			if friend:objectName()==fri:objectName() then continue end
 			if friend:getHandcardNum()+n>fri:getHandcardNum() then

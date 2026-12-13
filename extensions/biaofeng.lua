@@ -1,19 +1,11 @@
-﻿-- 50P keeps this live scan in native code: same getAllPlayers() roster and exact flag.
--- No flag result is cached. Other modes retain the Lua scan.
-local perf50_native_flag_scan = sgs.GetConfig("50PNativeFlagScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_FLAG_SCAN") == "0" then
-    perf50_native_flag_scan = false
-end
-local function perf50RoomHasFlag(room, flag)
-    if perf50_native_flag_scan and room:getMode() == "50p" and room.findPlayerWithFlag then
-        return room:findPlayerWithFlag(flag) ~= nil
-    end
+﻿-- A standalone pack can also load without addFunction.
+local function roomHasFlag(room, flag)
+    if sgs.largeRoomHasFlag then return sgs.largeRoomHasFlag(room, flag) end
     for _, p in sgs.qlist(room:getAllPlayers()) do
         if p:hasFlag(flag) then return true end
     end
     return false
 end
--- End 50P flag scan helper.
 
 -- Date 2013.5.24
 --module("extensions.biaofeng", package.seeall)
@@ -14574,11 +14566,12 @@ SixWuzhi = sgs.CreateViewAsSkillV2 {
 }
 SixWuzhiFakeMove = sgs.CreateTriggerSkillV2 {
 	name = "#SixWuzhi-fake-move",
+	triggerable_filter = {any_flag = "SixWuzhi_InTempMoving"},
 	events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
 	priority = 10,
 	can_trigger = function(skill, event, room, player, data)
 		if not player then return false end
-		if perf50RoomHasFlag(room, "SixWuzhi_InTempMoving") then
+		if roomHasFlag(room, "SixWuzhi_InTempMoving") then
 			if player:hasSkill(skill:objectName()) then
 				return skill:objectName()
 			end
@@ -14593,7 +14586,7 @@ SixWuzhiFakeMove = sgs.CreateTriggerSkillV2 {
 		return true
 	end,
 	on_effect = function(skill, event, room, player, ctx)
-		return perf50RoomHasFlag(room, "SixWuzhi_InTempMoving")
+		return roomHasFlag(room, "SixWuzhi_InTempMoving")
 	end
 }
 WangPing_Six:addSkill(SixWuzhi)
@@ -14744,11 +14737,12 @@ SixHusiReturn = sgs.CreateTriggerSkillV2 {
 }
 SixHusiFakeMove = sgs.CreateTriggerSkillV2 {
 	name = "#SixHusi-fake-move",
+	triggerable_filter = {any_flag = "SixHusi_InTempMoving"},
 	events = { sgs.BeforeCardsMove },
 	priority = 10,
 	can_trigger = function(skill, event, room, player, data)
 		if not player then return false end
-		if perf50RoomHasFlag(room, "SixHusi_InTempMoving") then
+		if roomHasFlag(room, "SixHusi_InTempMoving") then
 			if player:hasSkill(skill:objectName()) then
 				return skill:objectName()
 			end
@@ -14763,7 +14757,7 @@ SixHusiFakeMove = sgs.CreateTriggerSkillV2 {
 		return true
 	end,
 	on_effect = function(skill, event, room, player, ctx)
-		return perf50RoomHasFlag(room, "SixHusi_InTempMoving")
+		return roomHasFlag(room, "SixHusi_InTempMoving")
 	end
 }
 MiFuRen_Six:addSkill(SixHusi)
@@ -15188,12 +15182,13 @@ SixJiahuo = sgs.CreateTriggerSkillV2 {
 }
 SixJiahuoAvoidTriggeringCardsMove = sgs.CreateTriggerSkillV2 {
 	name = "#SixJiahuoAvoidTriggeringCardsMove",
+	triggerable_filter = {any_flag = "SixJiahuo_InTempMoving"},
 	frequency = sgs.Skill_Frequent,
 	events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
 	priority = 10,
 	can_trigger = function(skill, event, room, player, data)
 		if not player then return false end
-		if perf50RoomHasFlag(room, "SixJiahuo_InTempMoving") then
+		if roomHasFlag(room, "SixJiahuo_InTempMoving") then
 			if player:hasSkill(skill:objectName()) then
 				return skill:objectName()
 			end
@@ -15208,7 +15203,7 @@ SixJiahuoAvoidTriggeringCardsMove = sgs.CreateTriggerSkillV2 {
 		return true
 	end,
 	on_effect = function(skill, event, room, player, ctx)
-		return perf50RoomHasFlag(room, "SixJiahuo_InTempMoving")
+		return roomHasFlag(room, "SixJiahuo_InTempMoving")
 	end
 }
 SunLuBan_Six:addSkill(SixJiahuo)

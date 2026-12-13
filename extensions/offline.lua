@@ -104,19 +104,28 @@ local function gu_obtain(room, p, ids, skill)
     room:obtainCard(p, c, skill, false)
     c:deleteLater()
 end
+-- Preserve the initial action-order presence check. The nominated holder
+-- comes from the living roster in seat order, including on extra turns.
+local function gu_first_candidate(self, event, room, player, data)
+    local name = self:objectName()
+    if not room:findPlayerBySkillName(name) then return false end
+    if room.firstValidSkillHolder then
+        local first = room:firstValidSkillHolder(name)
+        if first then return name, first end
+    else
+        for _, p in sgs.qlist(room:getAlivePlayers()) do
+            if p:hasSkill(name) then return name, p end
+        end
+    end
+    return false
+end
 local function gu_trigger(name, events, effect, compulsory, frequency, limit_mark, change_skill)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name:gsub("[$&]$", "")},
         frequency = frequency or (compulsory and sgs.Skill_Compulsory or sgs.Skill_NotFrequent), limit_mark = limit_mark,
         change_skill = change_skill,
-        can_trigger = function(self, event, room, player, data)
-            -- The roster's skill index answers "nobody holds it" without a per-player scan.
-            if not room:findPlayerBySkillName(self:objectName()) then return false end
-            for _, p in sgs.qlist(room:getAlivePlayers()) do
-                if p:hasSkill(self:objectName()) then return self:objectName(), p end
-            end
-            return false
-        end,
+        can_trigger = gu_first_candidate,
         on_effect = function(self, event, room, player, ctx)
             local cancelled = false
             for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -148,15 +157,19 @@ do
     }
     -- The engine records once per holder; the first holder in seat order runs it.
     local function first_holder(room, name)
+        if room.firstRawSkillHolder then return room:firstRawSkillHolder(name) end
         for _, p in sgs.qlist(room:getAllPlayers(true)) do
             if p:hasSkill(name, true) then return p end
         end
     end
-    function gu_record(name, events, fn, frequency)
+    function gu_record(name, events, fn, frequency, move_filter)
+        -- Keep registration on older engines. The callback still checks all
+        -- conditions, including the non-move branches of multi-event records.
+        if move_filter then move_filter.events = events end
         if unheld[name] then
             return sgs.CreateRuleSkillV2 {
                 name = name, events = events, global = true, frequency = frequency,
-                can_trigger = function() return false end,
+                record_filter = move_filter,
                 on_record = function(self, event, room, player, ctx)
                     fn(self, event, room, player, ctx.original_data)
                 end,
@@ -164,7 +177,7 @@ do
         end
         return sgs.CreateTriggerSkillV2 {
             name = name, events = events, global = false, frequency = frequency,
-            can_trigger = function() return false end,
+            record_filter = move_filter,
             on_record = function(self, event, room, player, ctx)
                 if ctx.owner ~= first_holder(room, self:objectName()) then return end
                 fn(self, event, room, player, ctx.original_data)
@@ -221,6 +234,13 @@ local function gu_throw(room, p, ids, skill)
     c:deleteLater()
 end
 local function gu_invoke(p, name, data) return p:askForSkillInvoke(name, data or sgs.QVariant()) end
+-- The QVariant constructor accepts scalars. Lists and card pointers use the
+-- typed setValue overloads so toIntList/toCard can read the same type back.
+local function gu_variant(value)
+    local result = sgs.QVariant()
+    result:setValue(value)
+    return result
+end
 local function gu_names(p, tag)
     local s = p:getTag(tag):toString()
     return s == "" and {} or s:split("+")
@@ -878,7 +898,7 @@ ofgu_quzhong_record = gu_record("#ofgu_quzhong_record", {sgs.CardsMoveOneTime}, 
     local ids = from:getTag("ofgu_quzhong_discard"):toIntList()
     for _, id in sgs.qlist(move.card_ids) do if not ids:contains(id) then ids:append(id) end end
     from:setTag("ofgu_quzhong_discard", ToData(ids))
-end)
+end, nil, {move_to = sgs.Player_DiscardPile})
 ofgu_quzhongvs = sgs.CreateViewAsSkillV2 {
     name = "ofgu_quzhong", expand_pile = "#ofgu_quzhong_available",
     can_activate = function(self, request) return request:getPattern() == "@@ofgu_quzhong" end,
@@ -999,7 +1019,7 @@ ofgu_xianfeng_record = gu_record("#ofgu_xianfeng_record", {sgs.CardsMoveOneTime,
             end
         end
     end
-end)
+end, nil, {move_to = sgs.Player_DiscardPile})
 ofgu_xianfeng = gu_trigger("ofgu_xianfeng", {sgs.Damaged}, function(self, event, room, p, data, owner)
     local d = data:toDamage()
     if p ~= owner or not d.from or d.from:isNude() then return end
@@ -1851,7 +1871,7 @@ extension:addSkills(gu_record("#ofgu_huhaibi_record", {sgs.EventPhaseStart, sgs.
             room:moveCardsAtomic(move, true)
         end
     end
-end))
+end, nil, {move_from = sgs.Player_PlaceEquip}))
 extension:addSkills(gu_record("#ofgu_huhaibi_damage", {sgs.DamageCaused}, function(self, event, room, p, data)
     local d = data:toDamage()
     if not d.from or not d.to then return end
@@ -1925,30 +1945,44 @@ sgs.LoadTranslationTable {
 of_gu_jiepangtong = sgs.General(extension, "of_gu_jiepangtong", "shu", 3)
 ofgu_xiangxing = gu_trigger("ofgu_xiangxing", {sgs.GameStart}, function() end, true)
 -- Borrow native skills with exact parent refs; never detach an innate copy.
-extension:addSkills(gu_record("#ofgu_xiangxing_record", {sgs.GameStart, sgs.TurnStart, sgs.Death, sgs.EventAcquireSkill, sgs.EventLoseSkill}, function(self, event, room, p, data)
-    if room:getTag("ofgu_xiangxing_sync"):toBool() then return end
-    room:setTag("ofgu_xiangxing_sync", sgs.QVariant(true))
-    for _, owner in sgs.qlist(room:getAllPlayers()) do
-        local active = owner:isAlive() and owner:hasSkill("ofgu_xiangxing")
-        for _, to in sgs.qlist(room:getAllPlayers()) do
-            if to ~= owner then
-                for _, name in ipairs({"yingzi", "biyue", "#yingzi"}) do
-                    local key = "ofgu_xiangxing_" .. owner:objectName() .. "_" .. name
+local function ofgu_sync_xiangxing(room, owner, discover)
+    local active = owner:isAlive() and owner:hasSkill("ofgu_xiangxing")
+    -- Keep the source marker even across death/skill loss. A recipient may
+    -- be absent from the living roster until a later resurrection.
+    if not active and not discover and not owner:getTag("ofgu_xiangxing_issued"):toBool() then return end
+    if active then owner:setTag("ofgu_xiangxing_issued", sgs.QVariant(true)) end
+    local prefix = "ofgu_xiangxing_" .. owner:objectName() .. "_"
+    for _, to in sgs.qlist(room:getAllPlayers()) do
+        if to ~= owner then
+            for _, name in ipairs({"yingzi", "biyue", "#yingzi"}) do
+                local key = prefix .. name
+                if not active or not to:isAlive() then
                     local id = to:getTag(key):toInt()
-                    if not active or not to:isAlive() then
-                        if id > 0 then
-                            to:removeTag(key)
-                            room:detachAttachedSkill(sgs.SkillInstanceRef(to:objectName(), sgs.SkillInstanceKey(name, id)))
-                        end
-                    elseif not to:hasSkill(name, true) then
-                        local parent = sgs.SkillInstanceRef(owner:objectName(), sgs.SkillInstanceKey("ofgu_xiangxing", owner:getSkillInstanceId("ofgu_xiangxing")))
-                        local ref = room:attachSkillToPlayer(to, name, parent)
-                        to:setTag(key, sgs.QVariant(ref.key.instanceID))
+                    if id > 0 then
+                        to:removeTag(key)
+                        room:detachAttachedSkill(sgs.SkillInstanceRef(to:objectName(), sgs.SkillInstanceKey(name, id)))
                     end
+                elseif not to:hasSkill(name, true) then
+                    local parent = sgs.SkillInstanceRef(owner:objectName(), sgs.SkillInstanceKey("ofgu_xiangxing", owner:getSkillInstanceId("ofgu_xiangxing")))
+                    local ref = room:attachSkillToPlayer(to, name, parent)
+                    to:setTag(key, sgs.QVariant(ref.key.instanceID))
                 end
             end
         end
     end
+end
+extension:addSkills(gu_record("#ofgu_xiangxing_record", {sgs.GameStart, sgs.TurnStart, sgs.Death, sgs.EventAcquireSkill, sgs.EventLoseSkill}, function(self, event, room, p, data)
+    if room:getTag("ofgu_xiangxing_sync"):toBool() then return end
+    room:setTag("ofgu_xiangxing_sync", sgs.QVariant(true))
+    -- On a mid-game load, reconcile receipts made before source tracking.
+    local discover = event ~= sgs.GameStart and not room:getTag("ofgu_xiangxing_indexed"):toBool()
+    if discover or not room.hasPlayerTag or not room.firstRawSkillHolder
+        or room:firstRawSkillHolder("ofgu_xiangxing") or room:hasPlayerTag("ofgu_xiangxing_issued") then
+        for _, owner in sgs.qlist(room:getAllPlayers()) do
+            ofgu_sync_xiangxing(room, owner, discover)
+        end
+    end
+    room:setTag("ofgu_xiangxing_indexed", sgs.QVariant(true))
     room:removeTag("ofgu_xiangxing_sync")
 end))
 ofgu_lianhuan = sgs.CreateViewAsSkillV2 {
@@ -1997,7 +2031,7 @@ extension:addSkills(gu_record("#ofgu_lianhuan_record", {sgs.CardUsed, sgs.CardFi
         moves:append(sgs.CardsMoveStruct(pool[#pool], use.from, sgs.Player_PlaceHand, reason))
     end
     if not moves:isEmpty() then room:moveCardsAtomic(moves, false) end
-end))
+end, nil, {move_source = true}))
 ofgu_niepan = gu_trigger("ofgu_niepan", {sgs.EnterDying}, function(self, event, room, p, data, owner)
     if p ~= owner or owner:getMark("@ofgu_niepan") == 0 or not gu_invoke(owner, self:objectName(), data) then return end
     room:setPlayerMark(owner, "@ofgu_niepan", 0)
@@ -5974,6 +6008,7 @@ end)
 hl_yuanshao:addSkill(hl_hedou)
 hl_hedou_record = sgs.CreateRuleSkillV2 {
     name = "#hl_hedou_record", global = true, priority = 10,
+    triggerable_filter = {move_to = sgs.Player_DiscardPile},
     events = {sgs.CardEffected, sgs.CardsMoveOneTime, sgs.CardFinished},
     can_trigger = function(self, event, room, p, data)
         if event == sgs.CardEffected then
@@ -6963,7 +6998,7 @@ hl_lianshi_last = gu_record("#hl_lianshi_last", {sgs.CardsMoveOneTime}, function
     if move.to_place == sgs.Player_DiscardPile and not move.card_ids:isEmpty() then
         room:setTag("hl_lianshi_last_number", sgs.QVariant(sgs.Sanguosha:getCard(move.card_ids:last()):getNumber()))
     end
-end)
+end, nil, {move_to = sgs.Player_DiscardPile})
 extension_hl:addSkills(hl_lianshi_last)
 local function c1c_suit(room, owner, suit)
     if suit and suit >= sgs.Card_Spade and suit <= sgs.Card_Diamond then
@@ -9596,15 +9631,9 @@ do
 local function diyba_trigger(name, events, effect, compulsory)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name:gsub("[$&]$", "")},
         frequency = compulsory and sgs.Skill_Compulsory or sgs.Skill_NotFrequent,
-        can_trigger = function(self, event, room, player, data)
-            -- The roster's skill index answers "nobody holds it" without a per-player scan.
-            if not room:findPlayerBySkillName(self:objectName()) then return false end
-            for _, p in sgs.qlist(room:getAlivePlayers()) do
-                if p:hasSkill(self:objectName()) then return self:objectName(), p end
-            end
-            return false
-        end,
+        can_trigger = gu_first_candidate,
         on_effect = function(self, event, room, player, ctx)
             local cancelled = false
             for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -9698,15 +9727,9 @@ do
 local function diyba_b06_trigger(name, events, effect, compulsory)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name:gsub("[$&]$", "")},
         frequency = compulsory and sgs.Skill_Compulsory or sgs.Skill_NotFrequent,
-        can_trigger = function(self, event, room, player, data)
-            -- The roster's skill index answers "nobody holds it" without a per-player scan.
-            if not room:findPlayerBySkillName(self:objectName()) then return false end
-            for _, p in sgs.qlist(room:getAlivePlayers()) do
-                if p:hasSkill(self:objectName()) then return self:objectName(), p end
-            end
-            return false
-        end,
+        can_trigger = gu_first_candidate,
         on_effect = function(self, event, room, player, ctx)
             local cancelled = false
             for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -9912,15 +9935,9 @@ do
 local function diyba_trigger(name, events, effect, compulsory)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name:gsub("[$&]$", "")},
         frequency = compulsory and sgs.Skill_Compulsory or sgs.Skill_NotFrequent,
-        can_trigger = function(self, event, room, player, data)
-            -- The roster's skill index answers "nobody holds it" without a per-player scan.
-            if not room:findPlayerBySkillName(self:objectName()) then return false end
-            for _, p in sgs.qlist(room:getAlivePlayers()) do
-                if p:hasSkill(self:objectName()) then return self:objectName(), p end
-            end
-            return false
-        end,
+        can_trigger = gu_first_candidate,
         on_effect = function(self, event, room, player, ctx)
             local cancelled = false
             for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -10017,15 +10034,9 @@ do
 local function diyba10_trigger(name, events, effect)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name:gsub("[$&]$", "")},
         frequency = sgs.Skill_NotFrequent,
-        can_trigger = function(self, event, room, player, data)
-            -- The roster's skill index answers "nobody holds it" without a per-player scan.
-            if not room:findPlayerBySkillName(self:objectName()) then return false end
-            for _, p in sgs.qlist(room:getAlivePlayers()) do
-                if p:hasSkill(self:objectName()) then return self:objectName(), p end
-            end
-            return false
-        end,
+        can_trigger = gu_first_candidate,
         on_effect = function(self, event, room, player, ctx)
             local cancelled = false
             for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -10674,7 +10685,7 @@ extension:addSkills(gu_record("#sj9_record", {sgs.CardsMoveOneTime, sgs.Damaged,
         for _, id in sgs.qlist(move.card_ids) do if not ids:contains(id) then ids:append(id) end end
         room:setTag("sj9_tongzheng_ids", ToData(ids))
     end
-end))
+end, nil, {move_to = sgs.Player_DiscardPile}))
 
 sj9_chengpu = sgs.General(extension, "sj9_chengpu", "wu", 4)
 sj9_tongzheng = gu_trigger("sj9_tongzheng", {sgs.EventPhaseStart}, function(self, event, room, p, data, owner)
@@ -11277,12 +11288,14 @@ sj11_chaomianvs = sgs.CreateViewAsSkillV2 {
 }
 sj11_chaomian = sgs.CreateTriggerSkillV2 {
     name = "sj11_chaomian",
+    record_filter = {events = {sgs.CardsMoveOneTime}, move_source = true},
+    triggerable_filter = {events = {sgs.CardFinished, sgs.CardResponded}},
     view_as_skill = sj11_chaomianvs,
     global = true,
     events = {sgs.CardFinished, sgs.CardResponded, sgs.CardsMoveOneTime},
-    on_record = function(self, event, room, player, data)
+    on_record = function(self, event, room, player, ctx)
         if event ~= sgs.CardsMoveOneTime then return end
-        local move = data:toMoveOneTime()
+        local move = ctx.original_data:toMoveOneTime()
         local from = move.from
         if not from then return end
         local ban = from:getTag("sj11_chaomian_ban"):toString()
@@ -14299,6 +14312,8 @@ hljx_zhiba = sgs.CreateViewAsSkillV2 {
     end,
 }
 hljx_zhiba_attach = gu_record("#hljx_zhiba_attach", {sgs.GameStart, sgs.EventAcquireSkill}, function(self, event, room, p, data)
+    if room.firstRawSkillHolder and not room:firstRawSkillHolder("hljx_zhiba")
+        and room.hasAlivePlayerMark and not room:hasAlivePlayerMark("hljx_zhiba_recipient") then return end
     for _, q in sgs.qlist(room:getAlivePlayers()) do
         if q:hasSkill("hljx_zhiba") and q:getMark("hljx_zhiba_donor") == 0 then room:setPlayerMark(q, "hljx_zhiba_recipient", 1) end
     end
@@ -14714,7 +14729,7 @@ local c20606_record = gu_record("#hlxg_panqin_record", {sgs.CardsMoveOneTime, sg
         local use = data:toCardUse()
         if use.card then use.card:removeTag("hlxg_huoshou_source") end
     end
-end)
+end, nil, {move_source = true})
 extension_hl:addSkills(c20606_record)
 hlxg_chengshang = gu_trigger("hlxg_chengshang", {sgs.CardFinished}, function(self, event, room, p, data, owner)
     if p ~= owner or p:getPhase() ~= sgs.Player_Play or p:getMark("hlxg_chengshang-PlayClear") > 0 then return end
@@ -16045,9 +16060,9 @@ hlxg_guzheng_record = gu_record("#hlxg_guzheng_record", {sgs.EventPhaseStart, sg
         if not all:contains(id) then all:append(id) end
         if move.from_places:at(i) == sgs.Player_PlaceHand and not hand:contains(id) then hand:append(id) end
     end
-    current:setTag("hlxg_guzheng_all", sgs.QVariant(all))
-    current:setTag("hlxg_guzheng_hand", sgs.QVariant(hand))
-end)
+    current:setTag("hlxg_guzheng_all", gu_variant(all))
+    current:setTag("hlxg_guzheng_hand", gu_variant(hand))
+end, nil, {move_to = sgs.Player_DiscardPile})
 hlxg_guzheng = gu_trigger("hlxg_guzheng", {sgs.EventPhaseEnd}, function(self, event, room, player, data, owner)
     if not player or player == owner or player:getPhase() ~= sgs.Player_Discard then return end
     local hand = sgs.IntList()
@@ -22998,6 +23013,7 @@ do
 local function c212_trigger(name, events, effect, compulsory)
     return sgs.CreateRuleSkillV2 {
         name = name, events = events, global = true,
+        triggerable_filter = {any_owned = name},
         frequency = compulsory and sgs.Skill_Compulsory or sgs.Skill_NotFrequent,
         can_trigger = function(self, event, room, p, data)
             for _, owner in sgs.qlist(room:getAlivePlayers()) do
@@ -23063,8 +23079,8 @@ hlxg_jianyi_record = gu_record("#hlxg_jianyi_record", {sgs.CardsMoveOneTime, sgs
         local c = sgs.Sanguosha:getCard(id)
         if (c:isKindOf("Weapon") or c:isKindOf("Armor")) and not ids:contains(id) then ids:append(id) end
     end
-    room:setTag("hlxg_jianyi_ids", sgs.QVariant(ids))
-end)
+    room:setTag("hlxg_jianyi_ids", gu_variant(ids))
+end, nil, {move_to = sgs.Player_DiscardPile})
 extension_hl:addSkills(hlxg_jianyi_record)
 extension_hl:insertRelatedSkills("hlxg_jianyi", "#hlxg_jianyi_record")
 hlxg_jianyi = c212_trigger("hlxg_jianyi", {sgs.EventPhaseStart}, function(self, event, room, p, data, owner)
@@ -23137,7 +23153,7 @@ hlxg_shenshi = c212_trigger("hlxg_shenshi", {sgs.Damaged}, function(self, event,
     local ids = to:getTag(tag):toIntList()
     local id = card:getSubcards():first()
     if not ids:contains(id) then ids:append(id) end
-    to:setTag(tag, sgs.QVariant(ids))
+    to:setTag(tag, gu_variant(ids))
     c212_give(room, owner, to, card, self:objectName())
     card:deleteLater()
 end)
@@ -23146,6 +23162,8 @@ hlxg_shenshi:setViewAsSkill(hlxg_shenshi_vs)
 hlxg_shenshi_receipts = sgs.CreateRuleSkillV2 {
     name = "#hlxg_shenshi_receipts", global = true,
     events = {sgs.CardsMoveOneTime, sgs.Death},
+    record_filter = {events = {sgs.CardsMoveOneTime, sgs.Death}, move_source = true},
+    triggerable_filter = {events = {sgs.Death}},
     can_trigger = function(self, event, room, p, data)
         if event ~= sgs.Death then return false end
         local death = data:toDeath()
@@ -23170,6 +23188,7 @@ hlxg_shenshi_receipts = sgs.CreateRuleSkillV2 {
         local m = data:toMoveOneTime()
         if not c212_loss(m) or p ~= room:getAllPlayers():first() then return end
         local recipient = m.from
+        if recipient.hasTagWithPrefix and not recipient:hasTagWithPrefix("hlxg_shenshi_gifts_") then return end
         local due = {}
         for _, owner in sgs.qlist(room:getAllPlayers(true)) do
             local tag = "hlxg_shenshi_gifts_" .. owner:objectName()
@@ -23178,8 +23197,10 @@ hlxg_shenshi_receipts = sgs.CreateRuleSkillV2 {
             for _, id in sgs.qlist(m.card_ids) do
                 if ids:contains(id) then ids:removeOne(id); n = n + 1 end
             end
-            recipient:setTag(tag, sgs.QVariant(ids))
-            if n > 0 then table.insert(due, {owner, n}) end
+            if n > 0 then
+                if ids:isEmpty() then recipient:removeTag(tag) else recipient:setTag(tag, gu_variant(ids)) end
+                table.insert(due, {owner, n})
+            end
         end
         for _, receipt in ipairs(due) do
             for i = 1, receipt[2] do c212_topup(room, receipt[1], "hlxg_shenshi") end
@@ -23661,7 +23682,7 @@ hlxg_weidi_record = gu_record("#hlxg_weidi_record", {sgs.EventPhaseStart, sgs.Ca
                 for _, to in sgs.qlist(use.to) do room:addPlayerMark(use.from, "c213_card_" .. to:objectName() .. "-Clear") end
             end
         end
-    end)
+    end, nil, {move_to = sgs.Player_DiscardPile})
 extension_hl:addSkills(hlxg_weidi_record)
 local function c213_weidi(self, event, room, p, data, owner)
     if p ~= owner or p:getPhase() ~= sgs.Player_Discard then return end
@@ -23813,8 +23834,10 @@ hlxg_canxi_distance = sgs.CreateDistanceSkillV2 {
         local from, to = ctx:getPrimary(), ctx:getSecondary()
         if not from or not to or from == to then return 0 end
         local n = 0
-        for _, owner in sgs.qlist(from:getAliveSiblings()) do
-            if owner:hasSkill("hlxg_canxi") and c213_mode(owner) == "wangsheng" and c213_active(owner) == from:getKingdom() then n = n - 1 end
+        if not from.anyLivingSiblingOwns or from:anyLivingSiblingOwns("hlxg_canxi") then
+            for _, owner in sgs.qlist(from:getAliveSiblings()) do
+                if owner:hasSkill("hlxg_canxi") and c213_mode(owner) == "wangsheng" and c213_active(owner) == from:getKingdom() then n = n - 1 end
+            end
         end
         if from:hasSkill("hlxg_canxi") and c213_mode(from) == "wangsheng" and c213_active(from) == from:getKingdom() then n = n - 1 end
         return n
@@ -25307,8 +25330,14 @@ end
 -- Resolve suit grants after equipment-loss triggers have used the previous grants.
 hlxg_qizhou = sgs.CreateRuleSkillV2 {
     name = "hlxg_qizhou", global = true, frequency = sgs.Skill_Compulsory,
+    triggerable_filter = {any_owned = "hlxg_qizhou"},
     priority = -5, events = {sgs.GameStart, sgs.CardsMoveOneTime},
     can_trigger = function(self, event, room, player, data)
+        if room.firstValidSkillHolder then
+            local owner = room:firstValidSkillHolder(self:objectName())
+            if owner then return self:objectName(), owner end
+            return false
+        end
         for _, p in sgs.qlist(room:getAlivePlayers()) do if p:hasSkill(self:objectName()) then return self:objectName(), p end end
         return false
     end,
@@ -25917,7 +25946,7 @@ local function c214_05_targets(self, event, room, player, data, owner)
                 if not use.to:contains(p) and not owner:isProhibited(p, use.card) then candidates:append(p) end
             end
             if candidates:isEmpty() then break end
-            owner:setTag(name .. "_card", sgs.QVariant(use.card))
+            owner:setTag(name .. "_card", gu_variant(use.card))
             local to = room:askForPlayerChosen(owner, candidates, name, "@" .. name .. "-target", true, true)
             owner:removeTag(name .. "_card")
             if not to then break end
@@ -25953,12 +25982,19 @@ hljx_luanzhan_targets = sgs.CreateTargetModSkillV2 {
 }
 hljx_luanzhan_history = gu_record("#hljx_luanzhan_history", {sgs.GameStart, sgs.HpChanged, sgs.Damage}, function(self, event, room, player, data)
     if event == sgs.GameStart then
-        for _, p in sgs.qlist(room:getAllPlayers(true)) do
-            p:setTag("hljx_luanzhan_hp", sgs.QVariant(p:getHp()))
+        if room.syncPlayerHpTags then
+            room:syncPlayerHpTags("hljx_luanzhan_hp")
+        else
+            for _, p in sgs.qlist(room:getAllPlayers(true)) do
+                p:setTag("hljx_luanzhan_hp", sgs.QVariant(p:getHp()))
+            end
         end
     elseif event == sgs.HpChanged and player then
         local previous = player:getTag("hljx_luanzhan_hp")
-        local decreased = not previous:isNull() and player:getHp() < previous:toInt()
+        -- Older bindings lack isNull. Zero is a real HP baseline in either case.
+        local known
+        if previous.isNull then known = not previous:isNull() else known = previous:toString() ~= "" end
+        local decreased = known and player:getHp() < previous:toInt()
         player:setTag("hljx_luanzhan_hp", sgs.QVariant(player:getHp()))
         if decreased then
             for _, p in sgs.qlist(room:getAllPlayers(true)) do room:addPlayerMark(p, "&hljx_luanzhan") end
@@ -26063,7 +26099,7 @@ hlxg_koujing_record = gu_record("#hlxg_koujing_record", {sgs.CardUsed, sgs.Cards
             room:filterCards(q, q:getCards("he"), true)
         end
     end
-end)
+end, nil, {move_source = true})
 hlxg_koujing_mod = sgs.CreateTargetModSkillV2 {
     name = "#hlxg_koujing_mod", pattern = "Slash", holder_selector = sgs.CorrectSkill_System, gate = { "card_skill:hlxg_koujing" },
     correct_func = function(self, ctx)
@@ -26117,6 +26153,7 @@ hlxg_yinju_effect = gu_trigger("#hlxg_yinju_effect", {sgs.TargetSpecified, sgs.D
     end
 end, true)
 hlxg_yinju_init = gu_record("#hlxg_yinju_init", {sgs.GameStart}, function(self, event, room, p, data)
+    if room.firstRawSkillHolder and not room:firstRawSkillHolder("hlxg_yinju") then return end
     for _, q in sgs.qlist(room:getAlivePlayers()) do
         if q:hasSkill("hlxg_yinju") then room:setPlayerMark(q, "@hlxg_yinju", 1) end
     end
@@ -29747,6 +29784,11 @@ hlxg_linglong = gu_trigger("hlxg_linglong", {sgs.GameStart}, function() end, tru
 hlxg_linglong_record = gu_record("#hlxg_linglong_record",
     {sgs.GameStart, sgs.CardsMoveOneTime, sgs.EventAcquireSkill, sgs.EventLoseSkill, sgs.EventPhaseStart},
     function(self, event, room, p, data)
+        -- Losing the skill may still require removing the virtual armor or a grant.
+        if room.firstRawSkillHolder and room.hasAlivePlayerMark and not room:firstRawSkillHolder("hlxg_linglong")
+            and not room:hasAlivePlayerMark("hlxg_linglong_armor")
+            and not room:hasAlivePlayerMark("hlxg_linglong_grant_hlxg_qicai_huangyueying")
+            and not room:hasAlivePlayerMark("hlxg_linglong_grant_hlxg_jizhi_huangyueying") then return end
         for _, owner in sgs.qlist(room:getAlivePlayers()) do
             local active = owner:hasSkill("hlxg_linglong")
             local armor = active and not owner:getArmor()
@@ -30311,9 +30353,11 @@ hd_xinggong_record = gu_record("#hd_xinggong_record", {sgs.CardsMoveOneTime, sgs
         local move = data:toMoveOneTime()
         if move.to_place ~= sgs.Player_DiscardPile then return end
         local ids = room:getTag("hd_xinggong_ids"):toIntList()
+        local before = ids:length()
         for _, id in sgs.qlist(move.card_ids) do if not ids:contains(id) then ids:append(id) end end
-        room:setTag("hd_xinggong_ids", sgs.QVariant(ids))
-    end)
+        -- Scenarios also receive onTagSet for an unchanged tag.
+        if ids:length() ~= before or room:getScenario() then room:setTag("hd_xinggong_ids", gu_variant(ids)) end
+    end, nil, {move_to = sgs.Player_DiscardPile})
 hd_xinggong = gu_active("hd_xinggong", 1, 0, 0,
     function() return false end, function(self, targets) return #targets == 0 end,
     function(self, room, source)
@@ -31573,7 +31617,7 @@ hd_d14_effects = gu_record("#hd_d14_effects", {sgs.ConfirmDamage, sgs.PreHpRecov
             if owner and owner:isAlive() then owner:drawCards(1, "hd_huaquan") end
         end
     end
-end)
+end, nil, {move_any_mark = "&hd_jidaozhuangtai"})
 extension_hd:addSkills(hd_d14_effects)
 sgs.LoadTranslationTable {
     ["hd_ddz_hanwuhu"] = "韩氏五虎[限时地主新版]", ["&hd_ddz_hanwuhu"] = "韩氏五虎",

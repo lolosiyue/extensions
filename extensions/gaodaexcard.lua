@@ -190,6 +190,7 @@ end
 gaodaexcard_skill = sgs.CreateTriggerSkillV2 {
 	name = "#gaodaexcard_skill",
 	record_once = true,
+	record_filter = {before_recipient = true, after_room_tag = "gaodaexcard_globals_ensured"},
 	events = { sgs.BeforeCardsMove },
 	global = true,
 	priority = 3,

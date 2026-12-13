@@ -49,6 +49,7 @@ end
 
 n_trig = sgs.CreateTriggerSkillV2{
 	name = "#n_trig",
+	record_filter = {package = "n_mobile_effect"},
 	global = true,
 	events = {sgs.TurnStart,sgs.FinishJudge,sgs.EventPhaseStart,sgs.Death},
 	on_record = function(skill,event,room,player,ctx)
@@ -123,6 +124,7 @@ n_anjiang:addSkill(n_trig)
 
 n_mobile_effect = sgs.CreateTriggerSkillV2{
     name = "#n_mobile_effect",
+    record_filter = {package = "n_mobile_effect"},
     priority = 9,
     global = true,
     events = {sgs.Damage,sgs.DamageComplete,sgs.EnterDying,sgs.GameOverJudge,sgs.HpRecover},
@@ -214,6 +216,7 @@ n_anjiang:addSkill(n_mobile_effect)
 
 n_mvpexperience = sgs.CreateTriggerSkillV2 {
 	name = "#n_mvpexperience",
+	record_filter = {package = "n_mobile_effect"},
 	events = { sgs.PreCardUsed,sgs.CardResponded,sgs.CardsMoveOneTime,sgs.PreDamageDone,
 	sgs.HpLost,sgs.GameOverJudge,sgs.GameFinished },
 	global = true,

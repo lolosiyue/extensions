@@ -122,8 +122,12 @@ end
 local function judge(room, p, name)
     local j = sgs.JudgeStruct(); j.who = p; j.reason = name; j.pattern = "."; j.good = true; room:judge(j); return j.card
 end
+-- Index definitions only. Ownership and validity can change during an event.
+local mode_ids, maxcard_ids = {}, {}
 local function hasmode(p, mode)
-    for id, sp in pairs(specs) do if sp.mode == mode and p:hasSkill(id) then return sp, id end end
+    local ids = mode_ids[mode]
+    if not ids then return end
+    for _, id in ipairs(ids) do if p:hasSkill(id) then return specs[id], id end end
 end
 local function swap_equips(room, a, b, name)
     local aa, bb = list(a:getEquips()), list(b:getEquips())
@@ -1215,27 +1219,49 @@ end
 -- targets with generals from other packs, too. No SmartAI code lives here.
 local global_names={"#nuyan_runtime"}
 local ensuring=false
-local function ensure_runtime(room)
-    if ensuring or room:getTag("nuyan_runtime_installed"):toBool() then return end;ensuring=true
-    for _,p in sgs.qlist(room:getAllPlayers(true)) do
-        for _,id in ipairs(global_names) do if p:getSkillInstanceIds(id):isEmpty() then room:attachSkillToPlayer(p,id) end end
+local function ensure_runtime_seat(room,p)
+    for _,id in ipairs(global_names) do
+        if p:getSkillInstanceIds(id):isEmpty() then room:attachSkillToPlayer(p,id) end
     end
-    room:setTag("nuyan_runtime_installed",sgs.QVariant(true));ensuring=false
+end
+local function ensure_runtime(room,changed)
+    if ensuring then return end
+    local installed=room:getTag("nuyan_runtime_installed"):toBool()
+    if installed and not changed then return end
+    ensuring=true
+    if installed then
+        ensure_runtime_seat(room,changed)
+    else
+        for _,p in sgs.qlist(room:getAllPlayers(true)) do ensure_runtime_seat(room,p) end
+        room:setTag("nuyan_runtime_installed",sgs.QVariant(true))
+    end
+    ensuring=false
 end
 local runtime=sgs.CreateTriggerSkillV2{
-    name="#nuyan_runtime",global=true,priority=10,
+    name="#nuyan_runtime",global=true,record_once=true,priority=10,
+    record_filter={move_source=true,move_endpoint=true,after_room_tag="nuyan_runtime_installed"},
+    triggerable_filter = {events = {sgs.JinkEffect, sgs.DamageCaused, sgs.CardEffected}},
     events={sgs.GameStart,sgs.EventPhaseStart,sgs.EventPhaseChanging,sgs.HpChanged,
         sgs.Damaged,sgs.Dying,sgs.CardsMoveOneTime,sgs.PreCardUsed,sgs.CardUsed,
         sgs.PreCardResponded,sgs.CardResponded,sgs.CardFinished,sgs.TargetSpecified,
         sgs.DamageCaused,sgs.CardEffected,sgs.EventAcquireSkill,sgs.JinkEffect,sgs.DrawNCards,sgs.MarkChanged,sgs.PostCardEffected},
     on_record=function(self,event,room,p,ctx)
-        if event==sgs.EventAcquireSkill then room:removeTag("nuyan_runtime_installed") end
-        ensure_runtime(room)
-        -- V2 records once per holder instance. Use one stable coordinator.
-        if ctx.owner and ctx.owner~=room:getAllPlayers(true):first() then return end
+        ensure_runtime(room,event==sgs.EventAcquireSkill and p)
+        -- Scoped and targetless records still run per instance.
+        if ctx.instanceID>0 and ctx.owner and ctx.owner~=room:getAllPlayers(true):first() then return end
         local data=ctx.original_data
         if event==sgs.GameStart then
-            for _,q in sgs.qlist(room:getAllPlayers(true)) do q:setTag("nuyan_last_hp",sgs.QVariant(q:getHp()));room:setPlayerMark(q,"nuyan_hp_initialized",1) end
+            -- GameStart also fires once per seat. HpChanged maintains the baseline thereafter.
+            if not room:getTag("nuyan_hp_ready"):toBool() then
+                room:setTag("nuyan_hp_ready",sgs.QVariant(true))
+                for _,q in sgs.qlist(room:getAllPlayers(true)) do
+                    q:setTag("nuyan_last_hp",sgs.QVariant(q:getHp()))
+                    room:setPlayerMark(q,"nuyan_hp_initialized",1)
+                end
+            elseif p then
+                p:setTag("nuyan_last_hp",sgs.QVariant(p:getHp()))
+                room:setPlayerMark(p,"nuyan_hp_initialized",1)
+            end
         elseif event==sgs.HpChanged and p then
             local old=p:getTag("nuyan_last_hp"):toInt();local delta=p:getMark("nuyan_hp_initialized")>0 and p:getHp()-old or 0
             p:setTag("nuyan_last_hp",sgs.QVariant(p:getHp()));room:setPlayerMark(p,"nuyan_hp_initialized",1);room:setPlayerMark(p,"nuyan_hp_delta",delta)
@@ -1280,7 +1306,11 @@ local runtime=sgs.CreateTriggerSkillV2{
                 for _,q in sgs.qlist(room:getAllPlayers(true)) do obtain(room,q,list(q:getPile("nuyan_pojun")),"nuyan_pojun") end
             end
         elseif event==sgs.CardsMoveOneTime then
-            local m=data:toMoveOneTime();if m.from then local q=room:findPlayerByObjectName(m.from:objectName());if q then room:addPlayerMark(q,"nuyan_cards_lost-Clear",m.card_ids:length()) end end
+            -- Each living seat receives the move. Count it on the losing seat only.
+            local m=data:toMoveOneTime()
+            if p and m.from and m.from:objectName()==p:objectName() then
+                room:addPlayerMark(p,"nuyan_cards_lost-Clear",m.card_ids:length())
+            end
         elseif event==sgs.PreCardUsed and p then
             local u=data:toCardUse();local c=u.card;if not c then return end;local sp=specs[c:getSkillName()]
             if sp and conversions[sp.mode] then local cfg=conversions[sp.mode]
@@ -1330,11 +1360,13 @@ local runtime=sgs.CreateTriggerSkillV2{
             local sp=specs[c:getSkillName()]
             if sp and sp.mode=="qixi" and sp.jie then for _,q in sgs.qlist(u.to) do random_discard(room,q,1,"e",sp.id) end end
             if sp and sp.mode=="luanji" and sp.classic and not c:hasFlag("nuyan_caused_damage") then draw(u.from,2,sp.id) end
+            local card_name=c:toString()
+            local key,guhuo="nuyan_armor_" .. card_name,"nuyan_guhuo_" .. card_name
             for _,q in sgs.qlist(room:getAllPlayers(true)) do
-                if q:getTag("nuyan_current_slash"):toString()==c:toString() then q:removeTag("nuyan_current_slash");q:removeTag("nuyan_slash_source") end
-                local key="nuyan_armor_" .. c:toString();local n=q:getTag(key):toInt();if n>0 then room:removePlayerMark(q,"Armor_Nullified",n);q:removeTag(key) end
-                local suit=q:getTag("nuyan_guhuo_" .. c:toString()):toString();if suit~="" then
-                    room:removePlayerCardLimitation(q,"response",".|^" .. suit .. "$0");room:removePlayerCardLimitation(q,"use","Nullification|^" .. suit .. "$0");q:removeTag("nuyan_guhuo_" .. c:toString())
+                if q:getTag("nuyan_current_slash"):toString()==card_name then q:removeTag("nuyan_current_slash");q:removeTag("nuyan_slash_source") end
+                local n=q:getTag(key):toInt();if n>0 then room:removePlayerMark(q,"Armor_Nullified",n);q:removeTag(key) end
+                local suit=q:getTag(guhuo):toString();if suit~="" then
+                    room:removePlayerCardLimitation(q,"response",".|^" .. suit .. "$0");room:removePlayerCardLimitation(q,"use","Nullification|^" .. suit .. "$0");q:removeTag(guhuo)
                 end
             end
             for _,flag in ipairs({"nuyan_caused_damage","nuyan_enhanced","nuyan_unlimited","nuyan_free_enhance","nuyan_effect_plus"}) do c:setFlags("-" .. flag) end
@@ -1398,12 +1430,15 @@ local bond_limit=sgs.CreateCardLimitSkill{
     name="#nuyan_bond_limit",
     limit_list=function(self,p) return "use" end,
     limit_pattern=function(self,p,c)
+        if not c then return "" end
+        local mode
+        if c:isKindOf("Analeptic") then mode="bond_no_analeptic"
+        elseif c:isKindOf("Peach") and p:getHp()<=0 then mode="bond_no_self_peach"
+        else return "" end
         -- Card limits receive a Player, which has no getRoom(); the current player is the active sibling.
         local current
         for _,q in sgs.qlist(p:getAliveSiblings()) do if q:getPhase()~=sgs.Player_NotActive then current=q end end
-        if not current or not c then return "" end
-        if c:isKindOf("Analeptic") and hasmode(current,"bond_no_analeptic") then return c:toString() end
-        if c:isKindOf("Peach") and p:getHp()<=0 and hasmode(current,"bond_no_self_peach") then return c:toString() end
+        if current and hasmode(current,mode) then return c:toString() end
         return ""
     end
 }
@@ -1411,7 +1446,17 @@ skills[bond_limit:objectName()]=bond_limit
 global_names[#global_names+1]=bond_limit:objectName()
 local function add_correct_skills()
     local gate={"mark:nuyan_bonus_hand-Clear","mark:nuyan_wenji1-Clear","mark:nuyan_wenji2-Clear","mark:nuyan_wenji3-Clear","mark:nuyan_slash-Clear","mark:nuyan_slash-PlayClear","mark:nuyan_qiangwu-Clear","mark:nuyan_kurou-Clear","mark:nuyan_distance-Clear","mark:nuyan_dulie","mark:nuyan_benxi-Clear","card_flag:nuyan_unlimited"}
-    for id in pairs(specs) do gate[#gate+1]="skill:" .. id end
+    for id,sp in pairs(specs) do
+        gate[#gate+1]="skill:" .. id
+        if sp.mode then
+            local ids=mode_ids[sp.mode] or {}
+            ids[#ids+1]=id
+            mode_ids[sp.mode]=ids
+            if sp.mode=="jiushi" or sp.mode=="juejing" or sp.mode=="bond_hand" then
+                maxcard_ids[#maxcard_ids+1]=id
+            end
+        end
+    end
     local prohibition=sgs.CreateProhibitSkillV2{
         name="#nuyan_prohibit",holder_selector=sgs.CorrectSkill_System,gate=gate,
         is_prohibited=function(self,ctx)
@@ -1445,7 +1490,8 @@ local function add_correct_skills()
         name="#nuyan_maxcards",holder_selector=sgs.CorrectSkill_System,gate=gate,
         correct_func=function(self,ctx)
             local p=ctx:getPrimary();if not p then return false end;local n=p:getMark("nuyan_bonus_hand-Clear")
-            for id,sp in pairs(specs) do if p:hasSkill(id) then
+            for _,id in ipairs(maxcard_ids) do if p:hasSkill(id) then
+                local sp=specs[id]
                 if sp.mode=="jiushi" then n=n+2*rage(p)
                 elseif sp.mode=="juejing" then n=n+(sp.classic and 5 or star(p))
                 elseif sp.mode=="bond_hand" then n=n+1 end

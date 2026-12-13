@@ -76,6 +76,7 @@ sy_old_clear = sgs.CreateTriggerSkillV2 {
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = { sgs.EventPhaseStart, sgs.EventLoseSkill },
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_ensure_global_instances(room)
 	end,
@@ -154,6 +155,7 @@ sy_global_draw = sgs.CreateTriggerSkillV2 {
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = { sgs.DrawNCards },
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_ensure_global_instances(room)
 	end,
@@ -215,6 +217,7 @@ sy_yinzi_clear = sgs.CreateTriggerSkillV2 {
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = { sgs.EventPhaseChanging, sgs.Death, sgs.EventLoseSkill },
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_ensure_global_instances(room)
 	end,
@@ -309,6 +312,11 @@ mo_shenwei = sgs.CreateMaxCardsSkillV2 {
 		local player = ctx:getPrimary()
 		if not player then return false end
 		local n = 0
+		-- Only a raw holder can pass hasSkill. Keep live validity, attack
+		-- range and sibling ordering when there is any possible holder.
+		local key = skill:objectName()
+		if player.anyLivingSiblingOwns and not key:find("#", 2, true)
+		    and not player:anyLivingSiblingOwns(key) then return 0 end
 		for _, pe in sgs.qlist(player:getAliveSiblings()) do
 			if pe:hasSkill(skill:objectName()) and pe:inMyAttackRange(player) then
 				n = n - (pe:getMark("@mo_shenwei") + 1)

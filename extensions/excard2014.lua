@@ -385,19 +385,18 @@ if EquipCard_typs == 1 then
 		holder_selector = sgs.CorrectSkill_System,
 		correct_func = function(skill, ctx)
 			local player = ctx:getPrimary()
-			if not player then return nil end
-			local players = player:getAliveSiblings()
-			players:append(player)
-			local extra = 0
-			for _, p1 in sgs.qlist(players) do
-				if p1:hasArmorEffect("EXCard_TPYS") and player:getKingdom() == p1:getKingdom() then
-					for _, p2 in sgs.qlist(players) do
-						if p1:getKingdom() == p2:getKingdom() then extra = extra + 1 end
-					end
+			if not player or not player:hasArmorEffect("EXCard_TPYS") then return nil end
+			-- Every effective armor in the same kingdom contributes the full
+			-- kingdom count. Include the queried player exactly as before.
+			local kingdom = player:getKingdom()
+			local members, armors = 1, 1
+			for _, sibling in sgs.qlist(player:getAliveSiblings()) do
+				if sibling:getKingdom() == kingdom then
+					members = members + 1
+					if sibling:hasArmorEffect("EXCard_TPYS") then armors = armors + 1 end
 				end
 			end
-			if extra > 0 and player:hasArmorEffect("EXCard_TPYS") then return extra end
-			return nil
+			return members * armors
 		end,
 	}
 

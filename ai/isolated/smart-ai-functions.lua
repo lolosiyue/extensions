@@ -2236,6 +2236,41 @@ function getChoice(choices, choice_name, index)
     end
 end
 
+-- Skill descriptions are immutable within a projected PlayerView. Keep the
+-- ordered active names on that view; card faces, zones and skill hooks stay live.
+-- The isolated VM has no extension globals. Use the same four modes for
+-- visible skill metadata and printed-class queries.
+local large_identity_modes = {["20p"]=true, ["50p"]=true, ["100p"]=true, ["1000p"]=true}
+local function uses_large_room_card_estimates(world)
+    return world and large_identity_modes[world.mode_id] == true
+end
+
+local function visible_card_skill_profile(player)
+    local room = type(player) == "table" and rawget(player, "_room")
+    local world = room and room._world
+    if not uses_large_room_card_estimates(world)
+        or not AIValue.isPlayer(player) or player.getSkills ~= PlayerView.getSkills then return nil end
+    local source = player._view.skills
+    local profile = rawget(player, "_visible_card_skill_profile")
+    if profile and profile.source == source then return profile end
+    if not AIValue.isList(source) then return nil end
+    profile = {source = source, names = {}, filter = false, view_as = false}
+    for _, row in ipairs(source) do
+        if type(row) ~= "table" or type(row.invalid) ~= "boolean" then return nil end
+        if not row.invalid then
+            if type(row.name) ~= "string" or not AIValue.isList(row.skill_classes) then return nil end
+            profile.names[#profile.names + 1] = row.name
+            for _, kind in ipairs(row.skill_classes) do
+                if kind == "FilterSkill" then profile.filter = true end
+                if kind == "ViewAsSkill" then profile.view_as = true end
+            end
+            if row.has_view_as_skill == true then profile.view_as = true end
+        end
+    end
+    rawset(player, "_visible_card_skill_profile", profile)
+    return profile
+end
+
 -- Boolean strategy classification from a visible card, never a foreign ticket.
 function SmartAIView:estimateCardClass(card, player, class_name)
     if strategy_call(card, "isKindOf", class_name) then
@@ -2246,10 +2281,15 @@ function SmartAIView:estimateCardClass(card, player, class_name)
             class = actual_class or class_name, viewer = self.player:objectName(), target = player:objectName(),
             card_id = strategy_call(card, "getEffectiveId")}
     end
-    local skills = strategy_call(player, "getSkills")
+    local profile = visible_card_skill_profile(player)
+    local skills = profile and profile.names or strategy_call(player, "getSkills")
+    local function active_name(skill)
+        if profile then return skill end
+        if not strategy_call(skill, "isInvalid") then return strategy_call(skill, "objectName") end
+    end
     for _, skill in ipairs(skills) do
-        if not strategy_call(skill, "isInvalid") then
-            local name = strategy_call(skill, "objectName")
+        local name = active_name(skill)
+        if name then
             if class_name == "Slash" and ((name == "wushen" or name == "olwushen") and strategy_call(card, "getSuit") == sgs.Card_Heart
                 or name == "jinjiu" and strategy_call(card, "isKindOf", "Analeptic")) then
                 return result(true, "public_filter_rule_visible_cost_private_filter_conditions_unobserved", "filter", name)
@@ -2260,8 +2300,8 @@ function SmartAIView:estimateCardClass(card, player, class_name)
     local hand = place == sgs.Player_PlaceHand
     local special = place == sgs.Player_PlaceSpecial
     for _, skill in ipairs(skills) do
-        if not strategy_call(skill, "isInvalid") then
-            local name = strategy_call(skill, "objectName")
+        local name = active_name(skill)
+        if name then
             local matches, actual = false, class_name
             if name == "wusheng" and class_name == "Slash" then matches = strategy_call(card, "isRed") and not strategy_call(card, "isKindOf", "Peach")
             elseif name == "longdan" and (hand or special) then
@@ -2329,6 +2369,17 @@ function isCard(class_name, card, player, classification_only)
     if not player then return nil end
     local room = rawget(player, "_room")
     local ai = room and room._ai
+    local profile = ai and not same_player(player, ai.player) and visible_card_skill_profile(player)
+    if profile and not profile.filter then
+        if profile.view_as then return estimated_class_card(ai, card, player, class_name) end
+        local hooks = sgs.ai_view_as
+        if type(hooks) == "table" then
+            for _, name in ipairs(profile.names) do
+                if type(hooks[name]) == "function" then return estimated_class_card(ai, card, player, class_name) end
+            end
+        end
+        return nil
+    end
     local skills = strategy_call(player, "getSkills")
     local conversion_skill = ai and same_player(player, ai.player) and #skills > 0 or false
     local filtered = false
@@ -2503,10 +2554,17 @@ function getKnownCard(player, from, class_name, viewas, flags, return_table)
     flags = type(flags) == "string" and flags or "&h"
     local cards, visible_hand = getKnownCards(player, from, flags)
     if not cards then return nil end
+    -- These printed classes never match a suit or colour string. Their
+    -- view-as classification below still reads the current card and player.
+    local class_only = viewer and uses_large_room_card_estimates(viewer.world)
+        and (class_name == "Slash" or class_name == "Jink" or class_name == "Peach" or class_name == "Nullification")
     local known, estimated_classification, estimated_matches = 0, false, 0
     for _, card in ipairs(cards) do
-        local suit = type(card.getSuitString) == "function" and card:getSuitString() or nil
-        local color = type(card.getColorString) == "function" and card:getColorString() or nil
+        local suit, color
+        if not class_only then
+            suit = type(card.getSuitString) == "function" and card:getSuitString() or nil
+            color = type(card.getColorString) == "function" and card:getColorString() or nil
+        end
         local matches = card:isKindOf(class_name)
         if matches == nil then return nil end
         if (class_name == "heart" or class_name == "diamond" or class_name == "club" or class_name == "spade")

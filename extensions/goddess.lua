@@ -1061,6 +1061,8 @@ end
 Kai_Skill = sgs.CreateTriggerSkillV2{
 	name = "#Kai_Skill",
 	events = {sgs.TargetConfirmed, sgs.CardAsked},
+	record_filter = {owner_target_after = "goddess_globals_ensured"},
+	triggerable_filter = {events = {sgs.CardAsked}},
 	global = true,
 	frequency = sgs.Skill_Compulsory, 
 	on_record = function(skill, event, room, player, ctx)
@@ -1240,6 +1242,7 @@ Weikai_Skill = sgs.CreateTriggerSkillV2{
 	events = {sgs.CardUsed, sgs.CardResponded},
 	global = true,
 	frequency = sgs.Skill_Compulsory, 
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		goddess_ensure_global_instances(room)
 	end,
@@ -1517,6 +1520,7 @@ gongcheng_clear = sgs.CreateTriggerSkillV2{
 	events = {sgs.EventPhaseEnd},
 	global = true,
 	frequency = sgs.Skill_Compulsory,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		goddess_ensure_global_instances(room)
 	end,
@@ -1840,6 +1844,7 @@ end
 --SpecialPublicPart-RemoveGeneral
 RemoveGeneral_Skill = sgs.CreateTriggerSkillV2{
 	name = "#RemoveGeneral_Skill",
+	record_filter = {unless_room_tag = "goddess_globals_ensured"},
 	record_once = true,
 	events = {sgs.MarkChanged, sgs.TurnStart},
 	global = true,

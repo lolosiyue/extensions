@@ -429,6 +429,7 @@ Guard_skill = sgs.CreateTriggerSkillV2{
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	priority = -1,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		gaoda_ensure_global_instances(room)
 	end,
@@ -658,6 +659,7 @@ laplace_box_card = sgs.CreateTriggerSkillV2{
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	priority = 3,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		gaoda_ensure_global_instances(room)
 	end,

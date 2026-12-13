@@ -5782,6 +5782,7 @@ nyarz_liubei_winmusic = sgs.CreateTriggerSkillV2{
     events = {sgs.GameOver},
     frequency = sgs.Skill_NotFrequent,
     global = true,
+    record_once = true,
     on_record = function(skill, event, room, player, ctx)
     	nyarz_ensure_global_instances(room)
     end,

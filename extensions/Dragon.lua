@@ -1707,6 +1707,11 @@ Dragon_wushuang = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		-- 旧实现对所有事件目标触发；结算以事件目标为准，来源取首位技能持有者
 		if not player then return false end
+		if room.firstValidSkillHolder then
+			local first = room:firstValidSkillHolder(skill:objectName(), true)
+			if first then return skill:objectName(), first end
+			return false
+		end
 		for _, p in sgs.qlist(room:getAllPlayers(true)) do
 			if p:hasSkill(skill:objectName()) then
 				return skill:objectName(), p
@@ -1820,6 +1825,11 @@ Dragon_qiankunWeapon = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		-- 旧实现对所有事件目标触发；来源取技能持有者（事件为父技能 Dragon_qiankun 的失去时，本技能实例仍在）
 		if not player then return false end
+		if room.firstValidSkillHolder then
+			local first = room:firstValidSkillHolder(skill:objectName(), true)
+			if first then return skill:objectName(), first end
+			return false
+		end
 		for _, p in sgs.qlist(room:getAllPlayers(true)) do
 			if p:hasSkill(skill:objectName()) then
 				return skill:objectName(), p
@@ -3014,6 +3024,8 @@ Dragon_lightning:setParent(extensionC)
 
 Dragon_Lightning = sgs.CreateTriggerSkillV2{
 	name = "#Dragon_Lightning",
+	triggerable_filter = {move_to = sgs.Player_PlaceDelayedTrick},
+	record_filter = {unless_room_tag = "dragon_globals_ensured"},
 	record_once = true,
 	global = true,
 	events = {sgs.CardsMoveOneTime},

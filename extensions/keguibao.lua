@@ -65,6 +65,8 @@ guichangetupo = sgs.CreateTriggerSkillV2 {
 		end
 		return false
 	end,
+	record_filter = {unless_room_tag = "kegui_globals_ensured"},
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		kegui_ensure_global_instances(room)
 	end,
@@ -1314,6 +1316,7 @@ kejieguizhugeliangdeath = sgs.CreateTriggerSkillV2 {
 		end
 		return false
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		kegui_ensure_global_instances(room)
 	end,
@@ -1377,6 +1380,7 @@ kejieguizhugeliangtwo:addSkill(kejieguiqideng)
 
 kejieguiqidengex = sgs.CreateTriggerSkillV2 {
 	name = "#kejieguiqidengex",
+	record_filter = {unless_room_tag = "kegui_globals_ensured"},
 	record_once = true,
 	global = true,
 	events = { sgs.EventPhaseStart, sgs.Damaged, sgs.MarkChanged },
@@ -1545,6 +1549,7 @@ kejieguijingmubuff = sgs.CreateTriggerSkillV2 {
 		end
 		return false
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		kegui_ensure_global_instances(room)
 	end,
@@ -2308,6 +2313,7 @@ kejieguilifengex = sgs.CreateTriggerSkillV2 {
 		end
 		return false
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		kegui_ensure_global_instances(room)
 	end,

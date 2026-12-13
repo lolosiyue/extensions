@@ -2488,7 +2488,10 @@ sj2_cewai = sgs.CreateTriggerSkillV2{
     name = "sj2_cewai",
     global = true,
     events = {sgs.CardUsed, sgs.DamageDone, sgs.CardFinished},
-    on_record = function(skill, event, room, player, data)
+    record_filter = {events = {sgs.CardUsed, sgs.DamageDone}},
+    triggerable_filter = {events = {sgs.CardUsed, sgs.CardFinished}, any_owned = "sj2_cewai"},
+    on_record = function(skill, event, room, player, ctx)
+        local data = ctx.original_data
         if event == sgs.CardUsed then
             local card = data:toCardUse().card
             if card and card:isKindOf("Slash") then room:setCardFlag(card, "-sj2_cewai_damage") end
@@ -2642,13 +2645,14 @@ sj2_zhanwuchangfa = sgs.CreateTriggerSkillV2{
     global = true,
     events = {sgs.HpChanged, sgs.EventPhaseChanging},
     view_as_skill = sj2_zhanwuchangfaVS,
-    on_record = function(skill, event, room, player, data)
+    triggerable_filter = {events = {}},
+    on_record = function(skill, event, room, player, ctx)
         if event == sgs.HpChanged then
             for _, p in sgs.qlist(room:findPlayersBySkillName(skill:objectName())) do
                 room:setPlayerMark(p, "sj2_zhan_blocked", 0)
                 if p == player then room:setPlayerMark(p, "sj2_move_mode", 1) end
             end
-        elseif player and data:toPhaseChange().to == sgs.Player_NotActive then
+        elseif player and ctx.original_data:toPhaseChange().to == sgs.Player_NotActive then
             room:setPlayerMark(player, "sj2_move_mode", 0)
         end
     end,
@@ -2830,11 +2834,13 @@ sj7_xiangjian = sgs.CreateTriggerSkillV2{
     name = "sj7_xiangjian",
     global = true,
     events = {sgs.CardsMoveOneTime, sgs.EventPhaseChanging, sgs.EventPhaseEnd},
-    on_record = function(skill, event, room, player, data)
-        if event == sgs.EventPhaseChanging and data:toPhaseChange().from == sgs.Player_NotActive then
+    record_filter = {events = {sgs.CardsMoveOneTime, sgs.EventPhaseChanging}, move_to = sgs.Player_DiscardPile},
+    triggerable_filter = {events = {sgs.EventPhaseEnd}},
+    on_record = function(skill, event, room, player, ctx)
+        if event == sgs.EventPhaseChanging and ctx.original_data:toPhaseChange().from == sgs.Player_NotActive then
             for suit = 0, 3 do room:removeTag("sj7_discard_suit_" .. tostring(suit)) end
         elseif event == sgs.CardsMoveOneTime then
-            local move = data:toMoveOneTime()
+            local move = ctx.original_data:toMoveOneTime()
             if move.to_place == sgs.Player_DiscardPile then
                 for _, id in sgs.qlist(move.card_ids) do
                     local suit = sgs.Sanguosha:getCard(id):getSuit()

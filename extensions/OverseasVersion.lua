@@ -25462,14 +25462,14 @@ ovhuan_caochong:addSkill(ov_xiumu)
 
 ov_on_trigger = sgs.CreateTriggerSkillV2 {
 	name = "ov_on_trigger",
+	triggerable_filter = {package = "OverseasVersion", mark_names = {"@ov_qiyiju"}},
 	events = { sgs.EventPhaseChanging, sgs.MarkChanged },
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	can_trigger = function(self, event, room, player, data)
-		local function __triggerable(_, target, room, event, _, data)
-		return target and target:isAlive() and not table.contains(sgs.Sanguosha:getBanPackages(), "OverseasVersion")
-			end
-		if not __triggerable(self, player, room, event, player, data) then return false end
+		if not player or not player:isAlive() or sgs.Sanguosha:isPackageBanned("OverseasVersion") then
+			return false
+		end
 		if player:getSkillInstanceIds(self:objectName()):isEmpty() then
 			room:attachSkillToPlayer(player, self:objectName())
 		end

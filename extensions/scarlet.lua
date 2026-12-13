@@ -12774,6 +12774,7 @@ s4_baojun_limit = sgs.CreateCardLimitSkill{
 }
 s4_baojun_buff = sgs.CreateTriggerSkillV2{
     name = "#s4_baojun_buff",
+    triggerable_filter = {target_owned = true},
     frequency = sgs.Skill_Compulsory,
     events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
     can_trigger = function(skill, event, room, player, data)
@@ -13677,6 +13678,7 @@ s4_youlong = sgs.CreateTriggerSkillV2 {
 
 s4_adouSkill = sgs.CreateRuleSkillV2{
     name = "_s4_adou",
+    triggerable_filter = {before_move_from = sgs.Player_PlaceEquip},
     frequency = sgs.Skill_Compulsory,
     events = { sgs.BeforeCardsMove, sgs.HpLost, sgs.CardsMoveOneTime },
     can_trigger = function(skill, event, room, player, data)

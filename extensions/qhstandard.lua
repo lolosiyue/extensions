@@ -1,19 +1,11 @@
-﻿-- 50P keeps this live scan in native code: same getAllPlayers() roster and exact flag.
--- No flag result is cached. Other modes retain the Lua scan.
-local perf50_native_flag_scan = sgs.GetConfig("50PNativeFlagScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_FLAG_SCAN") == "0" then
-    perf50_native_flag_scan = false
-end
-local function perf50RoomHasFlag(room, flag)
-    if perf50_native_flag_scan and room:getMode() == "50p" and room.findPlayerWithFlag then
-        return room:findPlayerWithFlag(flag) ~= nil
-    end
+﻿-- A standalone pack can also load without addFunction.
+local function roomHasFlag(room, flag)
+    if sgs.largeRoomHasFlag then return sgs.largeRoomHasFlag(room, flag) end
     for _, p in sgs.qlist(room:getAllPlayers()) do
         if p:hasFlag(flag) then return true end
     end
     return false
 end
--- End 50P flag scan helper.
 
 ---@diagnostic disable: lowercase-global
 -- module("extensions.qhstandard", package.seeall)
@@ -7954,6 +7946,7 @@ mythlinglong = sgs.CreateTriggerSkillV2 {
 
 globallinglong = sgs.CreateTriggerSkillV2 {
     name = "#globallinglong",
+    record_filter = {unless_room_tag = "qh_globals_ensured"},
     record_once = true,
     frequency = sgs.Skill_Frequent,
     events = { sgs.CardsMoveOneTime, sgs.TargetConfirming },
@@ -8561,6 +8554,8 @@ mythluochong = sgs.CreateTriggerSkillV2 {
 
 qhFakeMove = sgs.CreateTriggerSkillV2 { --假移动
     name = "#qhFakeMove",
+    triggerable_filter = {any_flag = "qh_InTempMoving"},
+    record_filter = {unless_room_tag = "qh_globals_ensured"},
     record_once = true,
     events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
     priority = 100,
@@ -8568,7 +8563,7 @@ qhFakeMove = sgs.CreateTriggerSkillV2 { --假移动
     can_trigger = function(skill, event, room, player, data)
         -- Suppress fake moves only while a room player has the temporary-move flag.
         if not player then return false end -- 任何角色触发都能发动
-        if perf50RoomHasFlag(room, "qh_InTempMoving") then
+        if roomHasFlag(room, "qh_InTempMoving") then
             return qh_single_owner(skill, room, player)
         end
         return false
@@ -8578,7 +8573,7 @@ qhFakeMove = sgs.CreateTriggerSkillV2 { --假移动
         return false
     end,
     on_effect = function(self, event, room, player, ctx)
-        return perf50RoomHasFlag(room, "qh_InTempMoving")
+        return roomHasFlag(room, "qh_InTempMoving")
     end
 }
 
@@ -9398,6 +9393,8 @@ mythanzhi = sgs.CreateTriggerSkillV2 { -- 暗织 触发技
 -- 暗织弃牌堆记录（记录逻辑与持有者无关，需全局实例）
 mythanzhiRecord = sgs.CreateTriggerSkillV2 {
     name = "#mythanzhiRecord",
+    triggerable_filter = {move_to = sgs.Player_DiscardPile},
+    record_filter = {unless_room_tag = "qh_globals_ensured"},
     record_once = true,
     global = true,
     events = { sgs.CardsMoveOneTime, sgs.EventPhaseChanging },

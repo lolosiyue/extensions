@@ -626,9 +626,20 @@ local function sorted_copy(cards, score, ascending, filter, key_of)
         -- Preserve NaN and infinities; nil/default handling belongs to the caller.
         scores[key_of(card)] = value
     end
+    local by_card = {}
+    local function score_for(card)
+        local value = by_card[card]
+        if value == nil then
+            -- Resolve the final key after all scoring callbacks, preserving
+            -- the last score for cards with the same serialized key.
+            value = scores[key_of(card)]
+            by_card[card] = value
+        end
+        return value
+    end
     table.sort(result, function(a, b)
-        if ascending then return scores[key_of(a)] < scores[key_of(b)] end
-        return scores[key_of(a)] > scores[key_of(b)]
+        if ascending then return score_for(a) < score_for(b) end
+        return score_for(a) > score_for(b)
     end)
     return result
 end
@@ -3973,6 +3984,18 @@ local function apply_use_revises(self, card, use, strategy)
     end
 end
 
+-- Iron Chain's ordinary policy tests first targets and can finish at each
+-- nonempty prefix. It can use the issued sequence query without enumerating
+-- every ordered pair. The original mode and conversion paths keep their gates.
+local function canQueryIronChainTargets(self, card, candidate)
+    if not AIValue.isCandidate(candidate) or not AIValue.isCard(card)
+        or card:isEvaluationOnly() == true or card:getClassName() ~= "IronChain" then return false end
+    local request = self.request
+    local id = candidate:getCandidateId()
+    return request.kind == "activate" and request.world_view.enable_hegemony == false
+        and type(id) == "number" and id > 0 and type(ai_evaluate_card) == "function"
+end
+
 function SmartAIView:tryUseCard(card, use, evaluation, proposal_only)
     if not evaluation and not is_strategy_seed(card) and type(card) == "table" and type(card.isEvaluationOnly) == "function" and card:isEvaluationOnly() == true
         and not (proposal_only == true and readonly_turn_conversion(self, card)) then
@@ -4006,9 +4029,10 @@ function SmartAIView:tryUseCard(card, use, evaluation, proposal_only)
     local qiuxin_source_query = evaluation == true
         and type(self.isAuditedExtra99SourceQueryPlan) == "function"
         and self:isAuditedExtra99SourceQueryPlan(card, use)
-    -- Ordinary candidates still require a complete target projection before strategy evaluation.
+    -- A strategy that needs every combination still requires a complete projection.
     if offered and not receipt and not qiuxin_source_query and (offered:hasCompleteCoverage() ~= true
-        or offered:getTargetCombinations() == nil) then
+        or not CandidateView.hasTargetCombinations(offered))
+        and (evaluation or not canQueryIronChainTargets(self, card, offered)) then
         return AIUnsupported.new("target combinations are incomplete", "targets"), "unsupported"
     end
     local parent = self.request.scratch or {}
@@ -5605,6 +5629,18 @@ function SmartAIView:useCardIronChain(card,use)
 	local recommend_score = plan_recommend_scorer(self, card, self.player)
 	if plan_query(card, "canRecast") then use.card = card end
 	if plan_query(self.player, "isLocked", card) then return end
+	local candidate = strategy_candidate(self, card)
+	local check_sequence = canQueryIronChainTargets(self, card, candidate)
+		and candidate:hasCompleteCoverage() ~= true
+	local function can_append(target)
+		if not check_sequence then return true end
+		local names = {}
+		for i, player in ipairs(use.to) do names[i] = player:objectName() end
+		names[#names + 1] = target:objectName()
+		local valid, detail = self:validateTargetSequence(candidate, names)
+		if valid == nil then ai_unsupported(detail or "Iron Chain target sequence is unknown", "targets") end
+		return valid
+	end
 	local friendtargets,friendtargets2,otherfriends = {},{},{}
 	friends = plan_query(self, "sort", friends,"defense")
 	for _,friend in ipairs(friends)do
@@ -5621,7 +5657,7 @@ function SmartAIView:useCardIronChain(card,use)
 	for _, value in ipairs(plan_recommend_order(self, friendtargets2, recommend_score)) do table.insert(friendtargets,value) end
 	for _,friend in ipairs(friendtargets)do
 		if current_target(use,friend) then continue end
-		if plan_can_to(self,card,friend) then
+		if plan_can_to(self,card,friend) and can_append(friend) then
 			use.to:append(friend)
 			use.card = card
 			if use.to:length()>extraTarget
@@ -5633,7 +5669,7 @@ function SmartAIView:useCardIronChain(card,use)
 		if current_target(use,enemy) then continue end
 		if plan_can_to(self,card,enemy) and plan_query(self, "objectiveLevel", enemy)>2
 		and not(plan_query(enemy, "isChained") or plan_query(self, "needToLoseHp", enemy))
-		and plan_query(self, "isGoodTarget", enemy,enemies) then
+		and plan_query(self, "isGoodTarget", enemy,enemies) and can_append(enemy) then
 			use.to:append(enemy)
 			use.card = card
 			if use.to:length()>extraTarget
@@ -5644,7 +5680,7 @@ function SmartAIView:useCardIronChain(card,use)
 	and use.to:length()>0 and not use.to:contains(self.player) and plan_can_to(self,card,self.player)
 	and plan_query(self, "needToLoseHp", self.player) and not(plan_query(self.player, "isChained") or plan_query(self, "hasJueqingEffect", self.player))
 	and (self:getCard("NatureSlash") or self:getCard("FireAttack") and plan_query(self.player, "getHandcardNum")>2)
-	and recommend_score(self.player, 0) ~= nil then
+	and recommend_score(self.player, 0) ~= nil and can_append(self.player) then
 		use.to:append(self.player)
 		use.card = card
 		if use.to:length()>extraTarget
@@ -5654,7 +5690,7 @@ function SmartAIView:useCardIronChain(card,use)
 		if current_target(use,friend) then continue end
 		if not use.to:contains(friend)
 		and plan_can_to(self,card,friend)
-		and plan_query(self, "hasHuangenEffect", friend) then
+		and plan_query(self, "hasHuangenEffect", friend) and can_append(friend) then
 			use.to:append(friend)
 			use.card = card
 			if use.to:length()>extraTarget
@@ -6405,7 +6441,11 @@ function SmartAIView:planTurnUse()
             local candidate=authority_candidate(self,first.card)
             -- A skill-action receipt has its targets checked by the authority.
             local receipt=AIValue.isConversion(candidate) and candidate._view.authority_validates_targets==true
-            if not receipt then
+            -- The finalized plan below checks the exact selected sequence when
+            -- Iron Chain's full target space did not fit the projection.
+            local query_selected = canQueryIronChainTargets(self, first.card, candidate)
+                and candidate:hasCompleteCoverage() ~= true
+            if not receipt and not query_selected then
                 if not candidate or value_call(candidate,"hasCompleteCoverage")~=true then
                     ai_unsupported("activate target authority is incomplete","planning")
                 end
@@ -6413,8 +6453,7 @@ function SmartAIView:planTurnUse()
                 if value_call(candidate,"targetFixed") then
                     legal=#names==0 and value_call(candidate,"isFeasibleWithNoTarget")==true
                 else
-                    local _,finish=candidate:getTargetSelection(names)
-                    legal=finish==true
+                    legal=CandidateView.hasTargetSequence(candidate,names)==true
                 end
                 if not legal then
                     ai_unsupported("source cached targets do not belong to the first card authority","planning")

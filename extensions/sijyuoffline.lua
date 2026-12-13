@@ -5908,6 +5908,7 @@ sfofl_lyre_skill = sgs.CreateTriggerSkillV2{
     name = "sfofl_lyre", --一般的话，技能的objectName()和武器的objectName(）用一样的名字
     frequency = sgs.Skill_Compulsory,
     events = { sgs.Damaged, sgs.CardsMoveOneTime },
+    triggerable_filter = { move_endpoint = true },
     can_trigger = function(skill, event, room, player, data)
         if not (player and player:hasWeapon(skill:objectName())) then return false end
         if event == sgs.Damaged then
@@ -38080,6 +38081,7 @@ sfofl_e4_wenqin = sgs.General(extension_e, "sfofl_e4_wenqin", "wei", 4)
 ]] --
 sfofl_e4_liming_record = sgs.CreateTriggerSkillV2{
 	name = "#sfofl_e4_liming_record",
+	triggerable_filter = {move_to = sgs.Player_DiscardPile},
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = {sgs.CardsMoveOneTime},
@@ -40550,6 +40552,7 @@ sfofl_kc_guangyingsuo:clone(sgs.Card_Heart, 13):setParent(exclusive_cards)
 ]]
 sfofl_kc_yinyueqiang_skill = sgs.CreateTriggerSkillV2{
 	name = "sfofl_kc_yinyueqiang",
+	triggerable_filter = {move_to = sgs.Player_PlaceEquip},
 	frequency = sgs.Skill_Compulsory,
 	change_skill = true,
 	events = {sgs.EventPhaseStart, sgs.MarkChanged, sgs.CardsMoveOneTime},
@@ -40801,6 +40804,7 @@ sfofl_kc_wanwuzhilian:clone(sgs.Card_Club, 1):setParent(exclusive_cards)
 ]]
 sfofl_kc_weilaizhixin_skill = sgs.CreateTriggerSkillV2{
 	name = "sfofl_kc_weilaizhixin",
+	triggerable_filter = {move_endpoint = true},
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.CardsMoveOneTime},
 	can_trigger = function(skill, event, room, player, data)

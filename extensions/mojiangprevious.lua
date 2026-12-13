@@ -55,6 +55,7 @@ sy_old_sm_judge = sgs.CreateTriggerSkillV2{
 	events = {sgs.FinishJudge},
 	global = true,
 	priority = {10, 10},
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_old_ensure_global_instances(room)
 	end,
@@ -80,6 +81,7 @@ sy_old_zongyu_lose = sgs.CreateTriggerSkillV2{
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.PreCardUsed},
 	global = true,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_old_ensure_global_instances(room)
 	end,
@@ -189,6 +191,7 @@ sy_old_clear = sgs.CreateTriggerSkillV2{
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = {sgs.EventPhaseStart, sgs.EventLoseSkill},
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		sy_old_ensure_global_instances(room)
 	end,

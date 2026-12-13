@@ -721,6 +721,7 @@ rotenburo = sgs.CreateTrickCard{
 	name = "shuugakulyukou_setmark",
 	events = {sgs.CardsMoveOneTime, sgs.Death},
 	global = true,
+	triggerable_filter = {move_from = sgs.Player_PlaceDelayedTrick, move_to = sgs.Player_PlaceDelayedTrick},
 	can_trigger = function(skill, event, room, player, data)
 		if player then return skill:objectName() end
 		return false
@@ -844,6 +845,7 @@ rotenburo = sgs.CreateTrickCard{
 		events = {sgs.CardsMoveOneTime, sgs.EventPhaseStart},
 		-- view_as_skill = Rho_Aias_VS,
 		global = true,
+		triggerable_filter = {move_from = sgs.Player_PlaceEquip},
 		can_trigger = function(skill, event, room, player, data)
 			if player and player:isAlive() then return skill:objectName() end
 			return false

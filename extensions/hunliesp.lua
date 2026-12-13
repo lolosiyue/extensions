@@ -299,6 +299,21 @@ hunliesp_global_drawcards = sgs.CreateTriggerSkillV2{
 	end
 }
 
+-- 一次发牌会向每席转发每份移牌。只复用同房间空扫描的结果；
+-- 玩家标记、标签变更同步推进版本，实际清理和嵌套移牌仍读当前状态。
+local clearRoom = setmetatable({}, {__mode = "v"})
+local emptyClearRevision
+local function hasPendingClear(room)
+	local revision = room.aiStateRevision and room:aiStateRevision()
+	if revision and clearRoom[1] == room and emptyClearRevision == revision then return false end
+	for _, p in sgs.qlist(room:getAllPlayers()) do
+		if p:getMark("jieying_rob_temp") > 0 or p:getTag("hunlie_global_resist_invalid"):toBool()
+			or p:getTag("hunliesp_global_resistSkill"):toBool() then return true end
+	end
+	clearRoom[1], emptyClearRevision = room, revision
+	return false
+end
+
 hunliesp_global_clear = sgs.CreateTriggerSkillV2{
 	name = "#hunliesp_global_clear",
 	global = true,
@@ -306,6 +321,7 @@ hunliesp_global_clear = sgs.CreateTriggerSkillV2{
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.EventPhaseChanging, sgs.CardUsed, sgs.CardFinished, sgs.Death, sgs.PreHpRecover, sgs.PreHpLost, sgs.HpChanged, sgs.MaxHpChange, sgs.MaxHpChanged, sgs.Dying, sgs.BeforeCardsMove, sgs.DamageInflicted},
 	can_trigger = function(skill, event, room, player, data)
+		if event == sgs.BeforeCardsMove and not hasPendingClear(room) then return false end
 		return skill:objectName()
 	end,
 	on_effect = function(self, event, room, player, ctx)
@@ -444,6 +460,8 @@ hunliesp_global_resistLoseSkill = sgs.CreateTriggerSkillV2{
 hunliesp_global_breakTempCards = sgs.CreateTriggerSkillV2{
 	name = "#hunliesp_global_breakTempCards",
 	record_once = true,
+	record_filter = {events = {sgs.GameStart}},
+	triggerable_filter = {move_card_property = "hunliesp_tempcard"},
 	events = {sgs.GameStart, sgs.CardsMoveOneTime},
 	frequency = sgs.Skill_Compulsory,
 	global = true,
@@ -483,8 +501,22 @@ hunliesp_global_breakTempCards = sgs.CreateTriggerSkillV2{
 	on_effect = function(self, event, room, player, ctx)
 		local data = ctx.original_data
 		if event == sgs.GameStart then
+			-- Keep the original shuffle and break order. The temporary-card
+			-- property belongs to engine definitions, not the live wrapped face.
+			local shuffled = sgs.Sanguosha:getRandomCards(true)
+			local count = sgs.Sanguosha:getCardCount()
+			if room:getTag("hunliesp_checked_count"):toInt() ~= count then
+				local found = false
+				for id = 0, count - 1 do
+					local card = sgs.Sanguosha:getEngineCard(id)
+					if card and card:property("hunliesp_tempcard"):toBool() then found = true; break end
+				end
+				room:setTag("hunliesp_has_temp_cards", sgs.QVariant(found))
+				room:setTag("hunliesp_checked_count", sgs.QVariant(count))
+			end
+			if not room:getTag("hunliesp_has_temp_cards"):toBool() then return false end
 			local cards = sgs.IntList()
-			for _,id in sgs.qlist(sgs.Sanguosha:getRandomCards(true))do
+			for _,id in sgs.qlist(shuffled)do
 				if sgs.Sanguosha:getEngineCard(id):property("hunliesp_tempcard"):toBool() and room:getCardPlace(id) == sgs.Player_DrawPile then
 					cards:append(id)
 				end

@@ -3403,6 +3403,7 @@ mjin_buchen_list = sgs.CreateTriggerSkillV2{
 	global = true,
 	priority = 100,
 	frequency = sgs.Skill_Compulsory,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		rushB_ensure_global_instances(room)
 	end,

@@ -432,6 +432,8 @@ end
 -- 全局触发器：统一处理所有明置牌的清理和选择逻辑
 universal_card_display_global = sgs.CreateTriggerSkillV2{
 	name = "#universal_card_display_global",
+	triggerable_filter = {before_move_from = sgs.Player_PlaceHand, move_from = sgs.Player_PlaceHand},
+	record_filter = {unless_room_tag = "extra_globals_ensured"},
 	record_once = true,
 	events = {sgs.CardsMoveOneTime, sgs.BeforeCardsMove},
 	frequency = sgs.Skill_Compulsory,
@@ -672,6 +674,7 @@ card_used = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		return extra_global_can_trigger(skill, room, player)
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		extra_ensure_global_instances(room)
 	end,
@@ -720,6 +723,7 @@ damage_record = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		return extra_global_can_trigger(skill, room, player)
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		extra_ensure_global_instances(room)
 	end,
@@ -741,6 +745,7 @@ card_clear = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		return extra_global_can_trigger(skill, room, player)
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		extra_ensure_global_instances(room)
 	end,
@@ -808,6 +813,7 @@ RemoveFromHistoryAndIgnoreArmorLog = sgs.CreateTriggerSkillV2{
 	can_trigger = function(skill, event, room, player, data)
 		return extra_global_can_trigger(skill, room, player)
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		extra_ensure_global_instances(room)
 	end,
@@ -1630,6 +1636,7 @@ gd_xujiu_on_trigger = sgs.CreateTriggerSkillV2{
 		if not player or not player:isAlive() or player:getMark("gd_xujiu-Clear") <= 0 then return false end
 		return extra_global_can_trigger(skill, room, player)
     end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		extra_ensure_global_instances(room)
 	end,
@@ -1724,6 +1731,7 @@ local banGuandu
 
 GuanduOnTrigger = sgs.CreateTriggerSkillV2{
 	name = "#GuanduOnTrigger",
+	record_filter = {unless_room_tag = "extra_globals_ensured"},
 	record_once = true,
 	frequency = sgs.Skill_Compulsory,
 	global = true,

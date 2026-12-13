@@ -404,6 +404,7 @@ ctg_beilong:addSkill(once_action {
 })
 local huntianlingskill=sgs.CreateEquipSkillV2 {
     name="#huntianlingskill",equipment="_huntianling",equipment_type="weapon",frequency=sgs.Skill_Compulsory,
+    triggerable_filter = {move_to = sgs.Player_DiscardPile},
     events={sgs.CardsMoveOneTime,sgs.DrawNCards},
     can_trigger=function(skill,event,room,player,data)
         if not player or not player:isAlive() then return false end

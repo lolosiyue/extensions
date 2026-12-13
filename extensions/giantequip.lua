@@ -85,6 +85,8 @@ local function clearGale(room)
 end
 local QixingJitanTrigger = sgs.CreateEquipSkillV2{
     name="#QixingJitanTrigger", equipment="QixingJitan", equipment_type="treasure",
+    record_filter={move_from=sgs.Player_PlaceEquip},
+    triggerable_filter={events={sgs.EventPhaseStart}},
     events={sgs.EventPhaseStart, sgs.CardsMoveOneTime},
     on_record=function(self, event, room, player, ctx)
         -- 清理必须早于可取消的发动询问；卸装后也无需借用玩家技能实例。
@@ -166,6 +168,8 @@ local QingnangYaoluoVS=sgs.CreateViewAsSkillV2{
 }
 local QingnangYaoluoTrigger=sgs.CreateEquipSkillV2{
     name="QingnangYaoluo",equipment="QingnangYaoluo",equipment_type="treasure",view_as_skill=QingnangYaoluoVS,
+    record_filter={move_from=sgs.Player_PlaceEquip,move_source=true},
+    triggerable_filter = {move_from = sgs.Player_PlaceEquip, move_to = sgs.Player_PlaceEquip, move_from_pile = "&qingnangyaoluo"},
     frequency=sgs.Skill_Compulsory,events={sgs.CardsMoveOneTime},movement_source=true,
     on_record=function(self,event,room,player,ctx)
         local move=ctx.original_data:toMoveOneTime()

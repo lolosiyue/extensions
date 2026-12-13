@@ -26,6 +26,7 @@ end
 
 GlobalFakeMove = sgs.CreateRuleSkillV2{
     name = "GlobalFakeMove" ,
+    triggerable_filter = {any_flag = "Global_InTempMoving"},
     global = true,
     events = {sgs.BeforeCardsMove, sgs.CardsMoveOneTime} ,
     priority = 10 ,
@@ -433,6 +434,7 @@ wuqiongdewulianVS = sgs.CreateViewAsSkillV2{
 wuqiongdewulian = sgs.CreateRuleSkillV2{
 	name = "wuqiongdewulian",
 	global = true,
+	triggerable_filter = {move_to = sgs.Player_DiscardPile},
 	view_as_skill = wuqiongdewulianVS,
 	events = {sgs.EventPhaseStart, sgs.CardsMoveOneTime, sgs.CardResponded},
 	can_trigger = function(skill, event, room, player, data)
@@ -1622,6 +1624,7 @@ pomouVS.response_pattern = "nullification"
 pomou = sgs.CreateRuleSkillV2{
     name = "pomou",
     global = true,
+    triggerable_filter = {move_to = sgs.Player_DiscardPile},
     view_as_skill = pomouVS,
     events = {sgs.CardsMoveOneTime, sgs.EventPhaseStart},
     can_trigger = function(skill, event, room, player, data)

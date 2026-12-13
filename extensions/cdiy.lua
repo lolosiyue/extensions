@@ -2977,6 +2977,7 @@ local diyba_anzhi=sgs.CreateTriggerSkillV2{
 }
 local diyba_anzhi_rule=sgs.CreateRuleSkillV2{
     name="#diyba_anzhi_rule",events={sgs.CardsMoveOneTime,sgs.TargetConfirming},
+    record_filter={move_to=sgs.Player_DiscardPile},
     on_record=function(self,event,room,player,ctx)
         local data=ctx.original_data
         if event==sgs.CardsMoveOneTime then

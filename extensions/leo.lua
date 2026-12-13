@@ -112,6 +112,8 @@ end
 
 leo_InTempMoving = sgs.CreateTriggerSkillV2 {
 	name = "#leo_InTempMoving",
+	triggerable_filter = {any_flag = "leo_InTempMoving"},
+	record_filter = {unless_room_tag = "leo_globals_ensured"},
 	record_once = true,
 	events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
 	priority = 10,

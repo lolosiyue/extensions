@@ -1,19 +1,11 @@
--- 50P keeps this live scan in native code: same getAllPlayers() roster and exact flag.
--- No flag result is cached. Other modes retain the Lua scan.
-local perf50_native_flag_scan = sgs.GetConfig("50PNativeFlagScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_FLAG_SCAN") == "0" then
-    perf50_native_flag_scan = false
-end
-local function perf50RoomHasFlag(room, flag)
-    if perf50_native_flag_scan and room:getMode() == "50p" and room.findPlayerWithFlag then
-        return room:findPlayerWithFlag(flag) ~= nil
-    end
+-- A standalone pack can also load without addFunction.
+local function roomHasFlag(room, flag)
+    if sgs.largeRoomHasFlag then return sgs.largeRoomHasFlag(room, flag) end
     for _, p in sgs.qlist(room:getAllPlayers()) do
         if p:hasFlag(flag) then return true end
     end
     return false
 end
--- End 50P flag scan helper.
 
 --module("extensions.sk", package.seeall)
 extension = sgs.Package("sk")
@@ -78,6 +70,7 @@ end
 clear_cardbuff = sgs.CreateTriggerSkillV2{
 	name = "#clear_cardbuff",
 	record_once = true,
+	record_filter = {move_to = sgs.Player_DiscardPile, after_room_tag = "sk_globals_ensured"},
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.CardsMoveOneTime, sgs.CardFinished},
@@ -1531,6 +1524,7 @@ sk_sijian = sgs.CreateTriggerSkillV2{
 
 sk_sijian_FakeMove = sgs.CreateTriggerSkillV2{
     name = "#sk_sijian",
+    triggerable_filter = {any_flag = "sk_sijian_InTempMoving"},
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.BeforeCardsMove, sgs.CardsMoveOneTime},
 	priority = 10,
@@ -1551,7 +1545,7 @@ sk_sijian_FakeMove = sgs.CreateTriggerSkillV2{
 		return false
 	end,
 	on_effect = function(skill, event, room, player, ctx)
-		return perf50RoomHasFlag(room, "sk_sijian_InTempMoving")
+		return roomHasFlag(room, "sk_sijian_InTempMoving")
 	end,
 }
 
@@ -12527,9 +12521,20 @@ local function sk_fangtong_update(room, player)
  room:setPlayerFlag(player, "-sk_fangtong_updating")
 end
 sk_fangtong = sgs.CreateTriggerSkillV2{
- name = "sk_fangtong", frequency = sgs.Skill_Compulsory, global = true,
+ name = "sk_fangtong", frequency = sgs.Skill_Compulsory, global = true, record_once = true,
+ record_filter = {move_endpoint = true},
+ triggerable_filter = {events = {sgs.EventPhaseStart}},
  events = {sgs.CardsMoveOneTime, sgs.EventAcquireSkill, sgs.EventLoseSkill, sgs.EventPhaseStart},
  on_record = function(skill, event, room, player, ctx)
+  if event == sgs.CardsMoveOneTime then
+   -- Only the two endpoints can gain or lose cards in sk_bing.
+   if not player or (not player:hasSkill(skill:objectName()) and player:getMark("sk_fangtong_count") == 0) then return end
+   local move = ctx.original_data:toMoveOneTime()
+   if (move.from and move.from:objectName() == player:objectName()) or
+      (move.to and move.to:objectName() == player:objectName()) then sk_fangtong_update(room, player) end
+   return
+  end
+  if not room:findPlayerBySkillName(skill:objectName(), true) and not room:findPlayerWithMark("sk_fangtong_count") then return end
   for _, p in sgs.qlist(room:getAllPlayers()) do
    if p:hasSkill(skill:objectName()) or p:getMark("sk_fangtong_count") > 0 then sk_fangtong_update(room, p) end
   end
@@ -12872,7 +12877,9 @@ sgs.LoadTranslationTable{
 -- 极略36：诸葛瞻（jilue.md L2313-L2321）
 sk_zhugezhan = sgs.General(extension, "sk_zhugezhan", "shu", 4)
 sk_zuilun = sgs.CreateTriggerSkillV2{
- name = "sk_zuilun", frequency = sgs.Skill_Compulsory, global = true,
+ name = "sk_zuilun", frequency = sgs.Skill_Compulsory, global = true, record_once = true,
+ record_filter = {events = {sgs.EventPhaseChanging, sgs.CardsMoveOneTime, sgs.HpRecover, sgs.Damage}, move_source = true},
+ triggerable_filter = {events = {sgs.EventPhaseStart}},
  events = {sgs.EventPhaseStart, sgs.EventPhaseChanging, sgs.CardsMoveOneTime, sgs.HpRecover, sgs.Damage},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseChanging and ctx.original_data:toPhaseChange().to == sgs.Player_NotActive then
@@ -13937,6 +13944,7 @@ sk_dingpinVS = sgs.CreateViewAsSkillV2{
 }
 sk_dingpin = sgs.CreateTriggerSkillV2{
  name = "sk_dingpin", view_as_skill = sk_dingpinVS, global = true, events = {sgs.EventPhaseChanging},
+ triggerable_filter = {events = {}},
  on_record = function(skill, event, room, player, ctx)
   if ctx.original_data:toPhaseChange().from == sgs.Player_Play then
    for _, p in sgs.qlist(room:getAllPlayers(true)) do room:setPlayerMark(p, "sk_dingpin_" .. player:objectName(), 0) end
@@ -14001,6 +14009,7 @@ sgs.LoadTranslationTable{
 sk_lingcao = sgs.General(extension, "sk_lingcao", "wu", 4)
 sk_dujin = sgs.CreateTriggerSkillV2{
  name = "sk_dujin", frequency = sgs.Skill_Compulsory, global = true,
+ triggerable_filter = {events = {sgs.PostCardResponded}},
  events = {sgs.CardUsed, sgs.ConfirmDamage, sgs.PostCardResponded, sgs.CardFinished, sgs.EventPhaseChanging},
  on_record = function(skill, event, room, player, ctx)
   local data = ctx.original_data
@@ -14556,17 +14565,27 @@ sgs.LoadTranslationTable{
 -- 极略50：兀突骨（jilue.md L2540；极略版 6/6）
 sk_wutugu = sgs.General(extension, "sk_wutugu", "qun", 6)
 sk_hanyong = sgs.CreateTriggerSkillV2{
- name = "sk_hanyong", frequency = sgs.Skill_Compulsory, global = true,
+ name = "sk_hanyong", frequency = sgs.Skill_Compulsory, global = true, record_once = true,
+ record_filter = {move_endpoint = true},
+ triggerable_filter = {events = {}},
  events = {sgs.GameReady, sgs.GameStart, sgs.CardsMoveOneTime, sgs.EventAcquireSkill, sgs.EventLoseSkill, sgs.EventPhaseStart},
  on_record = function(skill, event, room, player, ctx)
   -- Use the engine's virtual equipment property, so native Axe/Vine rules
   -- (including range, equipment nullification and Qinggang) remain authoritative.
-  for _, p in sgs.qlist(room:getAllPlayers(true)) do
-   local equips = p:property("View_As_Equips_List"):toString():split("+")
-   local owned = p:getTag("sk_hanyong_equips"):toString():split("+")
-   for _, name in ipairs(owned) do table.removeOne(equips, name) end
+  local function refresh(p)
+   if not p then return end
+   local previous = p:property("View_As_Equips_List"):toString()
+   local active = p:hasSkill(skill:objectName())
+   if not active and previous == "" and not p:getTag("sk_hanyong_axe_attached"):toBool()
+      and p:getTag("sk_hanyong_equips"):toString() == "" then return end
+   local equips = {}
+   if previous ~= "" then
+    equips = previous:split("+")
+    local owned = p:getTag("sk_hanyong_equips"):toString():split("+")
+    for _, name in ipairs(owned) do table.removeOne(equips, name) end
+   end
    local added = {}
-   if p:hasSkill(skill:objectName()) then
+   if active then
     for _, name in ipairs({"axe", "vine"}) do
      local empty = name == "axe" and not p:getWeapon() or name == "vine" and not p:getArmor()
      if empty and not table.contains(equips, name) then table.insert(equips, name); table.insert(added, name) end
@@ -14580,7 +14599,19 @@ sk_hanyong = sgs.CreateTriggerSkillV2{
    end
    p:setTag("sk_hanyong_equips", sgs.QVariant(table.concat(added, "+")))
    local value = table.concat(equips, "+")
+   -- An Axe attachment can run other skills, so re-read the live property.
    if value ~= p:property("View_As_Equips_List"):toString() then room:setPlayerProperty(p, "View_As_Equips_List", sgs.QVariant(value)) end
+  end
+  -- The engine notifies each seat for the same move. Refresh each endpoint
+  -- on its own notification, retaining full setup and phase resyncs.
+  if event == sgs.CardsMoveOneTime then
+   local move = ctx.original_data:toMoveOneTime()
+   if player and ((move.from and move.from:objectName() == player:objectName()) or
+      (move.to and move.to:objectName() == player:objectName())) then refresh(player) end
+  elseif player and (event == sgs.EventAcquireSkill or event == sgs.EventLoseSkill or event == sgs.GameStart) then
+   refresh(player)
+  else
+   for _, p in sgs.qlist(room:getAllPlayers(true)) do refresh(p) end
   end
  end,
 }
@@ -14594,6 +14625,7 @@ sgs.LoadTranslationTable{
 sk_wangyuanji = sgs.General(extension, "sk_wangyuanji", "qun", 3, false)
 sk_qianchong = sgs.CreateTriggerSkillV2{
  name = "sk_qianchong", global = true,
+ triggerable_filter = {events = {sgs.EventPhaseChanging}, any_owned = "sk_qianchong"},
  events = {sgs.PreCardUsed, sgs.CardResponded, sgs.EventPhaseStart, sgs.EventPhaseChanging},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseStart and player and player:getPhase() == sgs.Player_RoundStart then
@@ -14711,7 +14743,9 @@ local function sk_guolun_event(event, data)
  elseif event == sgs.HpRecover then local r = data:toRecover(); return r.who, "recover", r.recover end
 end
 sk_guolun = sgs.CreateTriggerSkillV2{
- name = "sk_guolun", global = true,
+ name = "sk_guolun", global = true, record_once = true,
+ record_filter = {events = {sgs.EventPhaseChanging}},
+ triggerable_filter = {events = {sgs.CardsMoveOneTime, sgs.Damage, sgs.HpRecover}, any_owned = "sk_guolun"},
  events = {sgs.CardsMoveOneTime, sgs.Damage, sgs.HpRecover, sgs.EventPhaseChanging},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseChanging and ctx.original_data:toPhaseChange().to == sgs.Player_NotActive then
@@ -14827,7 +14861,9 @@ local function sk_qinguo_equips(room, move)
  return ids
 end
 sk_qinguo = sgs.CreateTriggerSkillV2{
- name = "sk_qinguo", global = true, view_as_skill = sk_qinguoVS,
+ name = "sk_qinguo", global = true, record_once = true, view_as_skill = sk_qinguoVS,
+ record_filter = {events = {sgs.EventPhaseChanging}},
+ triggerable_filter = {events = {sgs.PreCardUsed, sgs.CardFinished, sgs.CardsMoveOneTime}, any_owned = "sk_qinguo", move_to = sgs.Player_DiscardPile},
  events = {sgs.PreCardUsed, sgs.CardFinished, sgs.CardsMoveOneTime, sgs.EventPhaseChanging},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseChanging and ctx.original_data:toPhaseChange().to == sgs.Player_NotActive then
@@ -15314,6 +15350,8 @@ sk_yuqi = sgs.CreateTriggerSkillV2{
 }
 sk_shanshen = sgs.CreateTriggerSkillV2{
  name = "sk_shanshen", global = true, events = {sgs.HpLost, sgs.EventPhaseStart, sgs.CardsMoveOneTime},
+ triggerable_filter = {events = {sgs.HpLost}},
+ record_filter = {move_to = sgs.Player_DiscardPile},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseStart and player and player:getPhase() == sgs.Player_Discard then
    local ids = sgs.IntList()
@@ -16139,7 +16177,9 @@ sgs.LoadTranslationTable{
 -- 极略59 曹华：jilue.md L2763
 sk_caohua = sgs.General(extension, "sk_caohua", "wei", 3, false)
 sk_caiyi = sgs.CreateTriggerSkillV2{
- name = "sk_caiyi", global = true, events = {sgs.CardUsed, sgs.CardsMoveOneTime, sgs.EventPhaseChanging},
+ name = "sk_caiyi", global = true, record_once = true, events = {sgs.CardUsed, sgs.CardsMoveOneTime, sgs.EventPhaseChanging},
+ record_filter = {events = {sgs.CardsMoveOneTime, sgs.EventPhaseChanging}, move_to = sgs.Player_PlaceHand, move_skill = "sk_caiyi"},
+ triggerable_filter = {events = {sgs.CardUsed}},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseChanging and ctx.original_data:toPhaseChange().to == sgs.Player_NotActive then
    for _, p in sgs.qlist(room:getAllPlayers(true)) do room:setPlayerMark(p, "sk_caiyi_disabled", 0) end
@@ -16242,6 +16282,8 @@ sgs.LoadTranslationTable{
 sk_yanjun = sgs.General(extension, "sk_yanjun", "wu", 3)
 sk_guanchao = sgs.CreateTriggerSkillV2{
  name = "sk_guanchao", global = true, events = {sgs.CardFinished, sgs.CardsMoveOneTime},
+ triggerable_filter = {events = {sgs.CardFinished}},
+ record_filter = {move_to = sgs.Player_DiscardPile},
  on_record = function(skill, event, room, player, ctx)
   if event ~= sgs.CardsMoveOneTime then return end
   local move = ctx.original_data:toMoveOneTime()
@@ -16413,9 +16455,13 @@ end
 sk_qingyuan = sgs.CreateTriggerSkillV2{
  name = "sk_qingyuan", global = true,
  events = {sgs.RoundStart, sgs.CardsMoveOneTime, sgs.EventPhaseChanging, sgs.QuitDying},
+ triggerable_filter = {any_owned = "sk_qingyuan"},
  can_trigger = function(skill, event, room, player, data)
   local names, owners = {}, {}
   for _, owner in sgs.qlist(room:findPlayersBySkillName(skill:objectName())) do
+   -- A gain is broadcast to all seats. The effect draws for ctx.invoker,
+   -- so only the holder's own delivery can resolve the matching link.
+   if event == sgs.CardsMoveOneTime and player ~= owner then continue end
    local target = sk_qingyuan_target(room, owner); local eligible = false
    if event == sgs.RoundStart then
     for _, p in sgs.qlist(room:getOtherPlayers(owner)) do if p:getMark("&sk_qingyuan") == 0 then eligible = true end end
@@ -16518,14 +16564,19 @@ sgs.LoadTranslationTable{
 
 -- 极略62 马岱：jilue.md L2777
 sk_madai = sgs.General(extension, "sk_madai", "shu", 4, true)
-local function sk_qianxi_refresh(room)
- -- With no owner casting and no limit left on anyone, the pass below changes nothing.
+local function sk_qianxi_refresh(room, recheck)
+ -- Cache only the all-clear state. A mark change wakes the scan before
+ -- applying restrictions, and a phase boundary also covers restored state.
+ if room:getTag("sk_qianxi_idle"):toBool() then
+  if not recheck then return end
+  room:removeTag("sk_qianxi_idle")
+ end
  local pending = false
  for _, p in sgs.qlist(room:getAllPlayers(true)) do
-  if (p:isAlive() and p:getMark("sk_qianxi_active") > 0) or p:getMark("sk_qianxi_limit_red") > 0
+  if p:getMark("sk_qianxi_active") > 0 or p:getMark("sk_qianxi_limit_red") > 0
    or p:getMark("sk_qianxi_limit_black") > 0 then pending = true; break end
  end
- if not pending then return end
+ if not pending then room:setTag("sk_qianxi_idle", sgs.QVariant(true)); return end
  for _, target in sgs.qlist(room:getAllPlayers(true)) do
   local red, black = false, false
   for _, owner in sgs.qlist(room:getAlivePlayers()) do
@@ -16559,7 +16610,7 @@ sk_qianxiCard = sgs.CreateSkillCard{
   room:setPlayerMark(source, "sk_qianxi_color", c:isRed() and 1 or (c:isBlack() and 2 or 0))
   room:setPlayerMark(source, "sk_qianxi_active", 1)
   room:setPlayerMark(source, "sk_qianxi_same", source:getMark("sk_qianxi_used_" .. c:objectName() .. "-Clear") > 0 and 1 or 0)
-  sk_qianxi_refresh(room)
+  sk_qianxi_refresh(room, true)
  end,
 }
 sk_qianxiVS = sgs.CreateViewAsSkillV2{
@@ -16570,7 +16621,10 @@ sk_qianxiVS = sgs.CreateViewAsSkillV2{
  create_card = function() return sk_qianxiCard:clone() end,
 }
 sk_qianxi = sgs.CreateTriggerSkillV2{
- name = "sk_qianxi", view_as_skill = sk_qianxiVS, global = true,
+ name = "sk_qianxi", view_as_skill = sk_qianxiVS, global = true, record_once = true,
+ record_filter = {after_room_tag = "sk_qianxi_idle", events = {sgs.CardUsed, sgs.CardResponded,
+  sgs.EventPhaseChanging, sgs.EventPhaseStart, sgs.MarkChanged}},
+ triggerable_filter = {events = {sgs.ConfirmDamage}},
  events = {sgs.CardUsed, sgs.CardResponded, sgs.ConfirmDamage, sgs.EventPhaseChanging, sgs.CardsMoveOneTime, sgs.HpChanged, sgs.Death, sgs.EventAcquireSkill, sgs.EventLoseSkill, sgs.EventPhaseStart, sgs.MarkChanged, sgs.EventSkillValidityRestored, sgs.EventSkillInvalidated, sgs.GeneralTransformed},
  on_record = function(skill, event, room, player, ctx)
   local data = ctx.original_data
@@ -16592,7 +16646,12 @@ sk_qianxi = sgs.CreateTriggerSkillV2{
     end
    end
   end
-  sk_qianxi_refresh(room)
+  local recheck = event == sgs.EventPhaseStart
+  if event == sgs.MarkChanged then
+   local name = data:toMark().name
+   recheck = name == "sk_qianxi_active" or name == "sk_qianxi_limit_red" or name == "sk_qianxi_limit_black"
+  end
+  sk_qianxi_refresh(room, recheck)
  end,
  can_trigger = function(skill, event, room, player, data)
   if event ~= sgs.ConfirmDamage then return false end
@@ -16669,10 +16728,14 @@ sk_biluanDist = sgs.CreateDistanceSkillV2{
  end,
 }
 sk_lixia = sgs.CreateTriggerSkillV2{
- name = "sk_lixia", global = true, events = {sgs.GameStart, sgs.EventAcquireSkill, sgs.EventPhaseStart},
+ name = "sk_lixia", global = true, record_once = true, events = {sgs.GameStart, sgs.EventAcquireSkill, sgs.EventPhaseStart},
+ triggerable_filter = {events = {sgs.EventPhaseStart}},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.GameStart then
-   for _, p in sgs.qlist(room:getAllPlayers(true)) do sk_lixia_remember(p) end
+   if not room:getTag("sk_lixia_initialized"):toBool() then
+    for _, p in sgs.qlist(room:getAllPlayers(true)) do sk_lixia_remember(p) end
+    room:setTag("sk_lixia_initialized", sgs.QVariant(true))
+   elseif player then sk_lixia_remember(player) end
   elseif event == sgs.EventAcquireSkill and player then
    player:setTag("sk_lixia_seen_" .. ctx.original_data:toSkillChange().skillName, sgs.QVariant(true))
   end
@@ -16920,14 +16983,17 @@ sk_duanfaVS = sgs.CreateViewAsSkillV2{
  create_card = function() return sk_duanfaCard:clone() end,
 }
 sk_duanfa = sgs.CreateTriggerSkillV2{
- name = "sk_duanfa", view_as_skill = sk_duanfaVS, global = true,
+ name = "sk_duanfa", view_as_skill = sk_duanfaVS, global = true, record_once = true,
+ record_filter = {events = {sgs.EventPhaseStart, sgs.CardsMoveOneTime}, move_room_tag = "sk_duanfa_temporary"},
+ triggerable_filter = {events = {sgs.GameStart}},
  events = {sgs.GameStart, sgs.EventPhaseStart, sgs.CardsMoveOneTime},
  on_record = function(skill, event, room, player, ctx)
   if event == sgs.EventPhaseStart and player and player:getPhase() == sgs.Player_Play then
    room:setPlayerMark(player, "sk_duanfa_phase_used", 0)
   elseif event == sgs.CardsMoveOneTime then
-   local move = ctx.original_data:toMoveOneTime()
    local temporary = room:getTag("sk_duanfa_temporary"):toIntList()
+   if temporary:isEmpty() then return end
+   local move = ctx.original_data:toMoveOneTime()
    local ids = sgs.IntList()
    for _, id in sgs.qlist(move.card_ids) do
     if temporary:contains(id) then

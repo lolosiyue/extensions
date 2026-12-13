@@ -87,6 +87,7 @@ kexianxiuzhenex = sgs.CreateTriggerSkillV2 {
 		end
 		return false
 	end,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		kexianbao_ensure_global_instances(room)
 	end,

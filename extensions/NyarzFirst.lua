@@ -708,6 +708,7 @@ Godjieyingdraw = sgs.CreateTriggerSkillV2{
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.DrawNCards},
     global = true,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		nyarz_ensure_global_instances(room)
 	end,
@@ -3113,6 +3114,7 @@ shenxianjudge = sgs.CreateTriggerSkillV2{
     global = true,
     events = {sgs.PreCardUsed, sgs.CardResponded},
     frequency = sgs.Skill_Compulsory,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		nyarz_ensure_global_instances(room)
 	end,
@@ -7145,6 +7147,7 @@ jfjifengbuff = sgs.CreateTriggerSkillV2{
     events = {sgs.CardEffected},
     frequency = sgs.Skill_Compulsory,
     priority = 1,
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		nyarz_ensure_global_instances(room)
 	end,

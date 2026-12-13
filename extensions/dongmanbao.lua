@@ -142,6 +142,8 @@ dmb_globalclear = sgs.CreateTriggerSkillV2 {
 	name = "#dmb-globalclear",
 	global = true,
 	events = { sgs.EventLoseSkill, sgs.GameStart, sgs.EventPhaseStart },
+	record_filter = {unless_room_tag = "dmb_globals_ensured"},
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		dmb_ensure_global_instances(room)
 	end,
@@ -2076,6 +2078,7 @@ SE_Shanguang = sgs.CreateTriggerSkillV2 {
 -- 舊版靠 `can_trigger` 預設以外嘅放行對任何目標觸發；V2 下須掛實例到全體
 SE_ShanguangFakeMove = sgs.CreateTriggerSkillV2 {
 	name = "#SE_Shanguang-fake-move",
+	triggerable_filter = {any_flag = "SE_Shanguang_InTempMoving"},
 	global = true,
 	events = { sgs.BeforeCardsMove, sgs.CardsMoveOneTime },
 	priority = 10,

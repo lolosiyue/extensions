@@ -2156,6 +2156,7 @@ ezhuanquan = sgs.CreateTriggerSkillV2 {
 }
 ezhuanquanAvoidTriggeringCardsMove = sgs.CreateTriggerSkillV2 {
 	name = "#ezhuanquanAvoidTriggeringCardsMove",
+	triggerable_filter = {any_flag = "ezhuanquanTarget_InTempMoving"},
 	frequency = sgs.Skill_Frequent,
 	events = { sgs.CardsMoveOneTime },
 	priority = 10,

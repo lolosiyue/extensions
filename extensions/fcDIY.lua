@@ -1,19 +1,11 @@
-﻿-- 50P keeps this live scan in native code: same getAllPlayers() roster and exact flag.
--- No flag result is cached. Other modes retain the Lua scan.
-local perf50_native_flag_scan = sgs.GetConfig("50PNativeFlagScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_FLAG_SCAN") == "0" then
-    perf50_native_flag_scan = false
-end
-local function perf50RoomHasFlag(room, flag)
-    if perf50_native_flag_scan and room:getMode() == "50p" and room.findPlayerWithFlag then
-        return room:findPlayerWithFlag(flag) ~= nil
-    end
+﻿-- A standalone pack can also load without addFunction.
+local function roomHasFlag(room, flag)
+    if sgs.largeRoomHasFlag then return sgs.largeRoomHasFlag(room, flag) end
     for _, p in sgs.qlist(room:getAllPlayers()) do
         if p:hasFlag(flag) then return true end
     end
     return false
 end
--- End 50P flag scan helper.
 
 extension = sgs.Package("fcDIY", sgs.Package_GeneralPack)
 xiangyuEquip = sgs.Package("xiangyuEquip", sgs.Package_CardPack)
@@ -15263,6 +15255,7 @@ fczhizhe = sgs.CreateTriggerSkillV2
 fczhizheFCB = sgs.CreateTriggerSkillV2
 {
 	name = "fczhizheFCB",
+	triggerable_filter = {move_to = sgs.Player_DiscardPile},
 	global = true,
 	priority = {88, 888, 888},
 	frequency = sgs.Skill_Frequent,
@@ -16696,6 +16689,7 @@ if #cards ~= 1 then return nil end
 fcj_shanxiFakeMove = sgs.CreateTriggerSkillV2
 {
 	name = "fcj_shanxiFakeMove",
+	triggerable_filter = {any_flag = "fcj_shanxi_InTempMoving"},
 	global = true,
 	priority = 10,
 	frequency = sgs.Skill_Frequent,
@@ -16704,7 +16698,7 @@ fcj_shanxiFakeMove = sgs.CreateTriggerSkillV2
 		local function __triggerable(self, player)
 			if not player then return false end
 			-- Fake moves are suppressed only while the original room-wide flag is set.
-			return perf50RoomHasFlag(room, "fcj_shanxi_InTempMoving")
+			return roomHasFlag(room, "fcj_shanxi_InTempMoving")
 		end
 		if not __triggerable(self, player, room, event, player, data) then return false end
 		local owner = room:findPlayerBySkillName(self:objectName())
@@ -16721,7 +16715,7 @@ fcj_shanxiFakeMove = sgs.CreateTriggerSkillV2
 		local data = ctx.original_data
 		local room = player:getRoom()
 local room = player:getRoom()
-		return perf50RoomHasFlag(room, "fcj_shanxi_InTempMoving")
+		return roomHasFlag(room, "fcj_shanxi_InTempMoving")
 
 	end,
 }
@@ -17295,6 +17289,7 @@ fcj_jieying_MaxCards = sgs.CreateMaxCardsSkillV2
 {
 	name = "#fcj_jieying_MaxCards",
 	holder_selector = sgs.CorrectSkill_System,
+	gate = { "any.skill:fcj_jieying" },
 	correct_func = function(skill, ctx)
 		local self = skill
 		local target = ctx:getPrimary()
@@ -18088,6 +18083,7 @@ fcbgaolouMXC = sgs.CreateMaxCardsSkillV2
 {
 	name = "fcbgaolouMXC",
 	holder_selector = sgs.CorrectSkill_System,
+	gate = { "any.skill:fcbgaolou" },
 	correct_func = function(skill, ctx)
 		local self = skill
 		local target = ctx:getPrimary()

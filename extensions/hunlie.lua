@@ -131,6 +131,7 @@ hunlie_drawCards = sgs.CreateTriggerSkillV2{
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.DrawNCards},
+	record_once = true,
 	on_record = function(skill, event, room, player, ctx)
 		hunlie_ensure_global_instances(room)
 	end,

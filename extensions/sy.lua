@@ -805,6 +805,7 @@ sy_atk = sgs.CreateAttackRangeSkillV2{
 --虚拟移动
 fake_move = sgs.CreateTriggerSkillV2{
 	name = "#fake_move",
+	triggerable_filter = {partial_flag_after = {flag = "_InTempMoving", room_tag = "syext_globals_ensured"}},
 	frequency = sgs.Skill_Compulsory,
 	global = true,
 	events = {sgs.BeforeCardsMove, sgs.CardsMoveOneTime},
@@ -952,6 +953,11 @@ sy_shenwei = sgs.CreateMaxCardsSkillV2{
 		if not player then return false end
 		local n = 0
 		local shenwei_lvbu = nil
+		-- Only a raw holder can pass hasSkill. Keep live validity, attack
+		-- range and sibling ordering when there is any possible holder.
+		local key = skill:objectName()
+		if player.anyLivingSiblingOwns and not key:find("#", 2, true)
+		    and not player:anyLivingSiblingOwns(key) then return 0 end
 		for _, pe in sgs.qlist(player:getAliveSiblings()) do
 			if pe:hasSkill(skill:objectName()) then
 				shenwei_lvbu = pe
@@ -4993,6 +4999,7 @@ sy_caoying = sgs.CreateTriggerSkillV2{
 
 sy_caoyingFakeMove = sgs.CreateTriggerSkillV2{
     name = "#sy_caoying",
+    triggerable_filter = {any_flag = "sy_caoying_InTempMoving"},
 	events = {sgs.BeforeCardsMove, sgs.CardsMoveOneTime},
 	priority = 10,
 	can_trigger = function(skill, event, room, player, data)

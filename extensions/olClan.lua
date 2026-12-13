@@ -3972,6 +3972,7 @@ kezufuxunVS = sgs.CreateViewAsSkillV2 {
 }
 kezufuxun = sgs.CreateTriggerSkillV2 {
 	name = "kezufuxun",
+	triggerable_filter = {events = {}},
 	view_as_skill = kezufuxunVS,
 	frequency = sgs.Skill_NotFrequent,
 	events = { sgs.CardsMoveOneTime },
@@ -5164,6 +5165,8 @@ zugaobianvs = sgs.CreateViewAsSkillV2 {
 }
 zugaobian = sgs.CreateTriggerSkillV2 {
 	name = "zugaobian",
+	triggerable_filter = {events = {sgs.EventPhaseChanging}},
+	record_filter = {move_to = sgs.Player_DiscardPile},
 	global = true,
 	view_as_skill = zugaobianvs,
 	frequency = sgs.Skill_Compulsory,
@@ -5393,6 +5396,7 @@ zujianzhi = sgs.CreateTriggerSkillV2 {
 zu_yangci:addSkill(zujianzhi)
 zuquhuo = sgs.CreateTriggerSkillV2 {
 	name = "zuquhuo",
+	triggerable_filter = {move_from = sgs.Player_PlaceHand},
 	global = true,
 	events = { sgs.CardsMoveOneTime },
 	can_trigger = function(skill, event, room, player, data)

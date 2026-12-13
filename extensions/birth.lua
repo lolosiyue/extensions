@@ -63,6 +63,8 @@ local QiulongSkill = sgs.CreateEquipSkillV2{
 }
 local QiulongRelease = sgs.CreateRuleSkillV2{
     name = "#QiulongRelease", events = {sgs.CardsMoveOneTime},
+    triggerable_filter = {events = {}},
+    record_filter = {move_to = sgs.Player_DiscardPile},
     can_trigger = function() return "" end,
     on_record = function(self, event, room, player, ctx)
         -- 不依赖当前装备者：equip -> hand -> discard 也必须解除同一卡牌的关押。

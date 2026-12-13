@@ -711,7 +711,19 @@ function sgs.getDefense(player,start)--状态值
 	return defense
 end
 
+-- Optional aggregate timings for the existing large-room opening trace.
+-- No card identities, scores or observer state are recorded.
+local keep_profile = os and os.getenv and os.clock and os.getenv("QSAN_OPENING_MOVE_PROFILE")=="1"
+	and {calls=0, setup=0, skip=0, health=0, enemies=0, value=0, sort=0, indexed=0, scans=0}
+local function keep_elapsed(profile, key, edge)
+	local now=os.clock()
+	profile[key]=profile[key]+now-edge
+	return now
+end
+
 function SmartAI:assignKeep(start)
+	local profile=keep_profile and sgs.getMode=="1000p" and keep_profile
+	local edge=profile and os.clock()
 	if start then
 		self.keepdata = {}
 		for k,v in pairs(sgs.ai_keep_value)do
@@ -730,6 +742,7 @@ function SmartAI:assignKeep(start)
 	if self:getOverflow(nil,true)==1 then-- 特殊情况下还是要留闪，待补充...
 		self.keepdata.Analeptic = (self.keepdata.Jink or 5.2)+0.1
 	end
+	if profile then edge=keep_elapsed(profile,"setup",edge) end
 	if self:isWeak() then
 		if self:hasSkills("buyi",self.friends) then
 			self.keepdata.EquipCard = 7.9
@@ -743,6 +756,7 @@ function SmartAI:assignKeep(start)
 				then self.keepdata.Nullification = 5.5 break end
 			end
 		end
+		if profile then edge=keep_elapsed(profile,"skip",edge) end
 		--add
 		if self:hasSkills("meizlzhuanchong",self.friends) then
 			self.keepdata.Peach = 10
@@ -757,16 +771,19 @@ function SmartAI:assignKeep(start)
 			self.keepdata.Jink = 4.5
 		end
 	end
+	if profile then edge=keep_elapsed(profile,"health",edge) end
 	for _,enemy in ipairs(self.enemies)do
 		if enemy:hasSkill("nosqianxi",true)
 		and enemy:distanceTo(self.player)==1
 		then self.keepdata.Jink = 6 end
 	end
+	if profile then edge=keep_elapsed(profile,"enemies",edge) end
 	self._keep_skill_eval_cache = {}
 	self.keepValue = {}
 	for _,c in sgs.qlist(self.player:getCards("he"))do
 		self.keepValue[c:toString()] = self:getKeepValue(c,true)
 	end
+	if profile then edge=keep_elapsed(profile,"value",edge) end
 	local kept, kept_count = {}, {}
 	for i,h in ipairs(self:sortByKeepValue(self.player:getHandcards(),true))do
 		if i>20 then break end
@@ -778,6 +795,16 @@ function SmartAI:assignKeep(start)
 		kept_count[owner_name][h:getClassName()] = (kept_count[owner_name][h:getClassName()] or 0)+1
 		if h:isKindOf("Slash") then
 			kept_count[owner_name].Slash = (kept_count[owner_name].Slash or 0)+1
+		end
+	end
+	if profile then
+		keep_elapsed(profile,"sort",edge)
+		profile.calls=profile.calls+1
+		if profile.calls==1 or profile.calls%25==0 then
+			io.stdout:write(("OPENING_KEEP calls=%d setup=%.3f skip=%.3f health=%.3f enemies=%.3f value=%.3f sort=%.3f indexed=%d scans=%d\n")
+				:format(profile.calls,profile.setup,profile.skip,profile.health,profile.enemies,profile.value,profile.sort,
+					profile.indexed,profile.scans))
+			io.stdout:flush()
 		end
 	end
 end
@@ -1973,12 +2000,24 @@ local function aiPlayerInList(players, other)
 	end
 	local index = positions[name]
 	if index and players[index] and players[index]:objectName() == name then
+		positions[0] = index
 		return true
+	end
+	-- assignKeep walks friends_noself in roster order. Probe the next
+	-- position before rescanning an ever longer prefix of friends. The
+	-- cursor is a hint only: validate the live entry even on a direct hit.
+	if positions[0] and #players>=16 and not getmetatable(players) then
+		local next_index = positions[0] + 1
+		local next_player = rawget(players, next_index)
+		if type(next_player)=="userdata" and next_player:objectName() == name then
+			positions[name], positions[0] = next_index, next_index
+			return true
+		end
 	end
 	for i, player in ipairs(players) do
 		local player_name = player:objectName()
 		positions[player_name] = i
-		if player_name == name then return true end
+		if player_name == name then positions[0] = i; return true end
 	end
 	positions[name] = nil
 	return false
@@ -2067,14 +2106,48 @@ function SmartAI:isEnemy(other,another)
 	return _smartai_isEnemy(self, other)
 end
 
+-- A single built-in roster query has no intervening package callbacks.
+-- Index the exact arrays it reads, including misses, only for this walk.
+-- Overrides, managed modes, controller chains and ad-hoc membership queries
+-- continue to use the live checks above. Never index a reordered list twice.
+local base_friend, base_enemy, base_link = SmartAI.isFriend, SmartAI.isEnemy, SmartAI.isDualControlLinked
+local installed_friend, installed_enemy, installed_mode, installed_controller
+local function relationScan(self, player, include_enemies)
+	if keep_profile then keep_profile.scans=keep_profile.scans+1 end
+	if self.isFriend~=installed_friend or self.isEnemy~=installed_enemy or self.isDualControlLinked~=base_link
+	or not self.player or type(player)~="userdata" or not installed_mode or sgs.modeAIEnabled~=installed_mode
+	or not installed_controller or sgs.ControllerTagInUse~=installed_controller
+	or installed_controller() or installed_mode(self.room,self.player)
+	or type(self.friends)~="table" or getmetatable(self.friends) or #self.friends<16
+	or include_enemies and (type(self.enemies)~="table" or getmetatable(self.enemies)) then return end
+	if keep_profile then keep_profile.indexed=keep_profile.indexed+1 end
+	-- With no controller links the built-in single-player queries are
+	-- name equality with self, then membership. The two-player form
+	-- compares those booleans, with equal names always friendly.
+	local own, target = self.player:objectName(), player:objectName()
+	local friends = {[own]=true}
+	for _,p in ipairs(self.friends) do friends[p:objectName()]=true end
+	local other = friends[target]==true
+	if include_enemies then
+		other = own~=target and aiPlayerInList(self.enemies,player)
+	end
+	return friends, target, other
+end
+
 function SmartAI:getFriends(player,no_self)
 	player = player or self.player
 	local friends = {}
 	-- Performance: Use cached alive players
 	local alive_players = sgs.qlist_cached(self.room:getAlivePlayers(), "alive_players_friends")
+	local names, target, other
+	if not no_self then names, target, other=relationScan(self,player,false) end
 	for _,p in ipairs(alive_players)do
-		if not(no_self and p~=player) and self:isFriend(p,player)
-		then table.insert(friends,p) end
+		if names then
+			local id=p:objectName()
+			if id==target or (names[id]==true)==other then table.insert(friends,p) end
+		elseif not(no_self and p~=player) and self:isFriend(p,player) then
+			table.insert(friends,p)
+		end
 	end
 	return friends
 end
@@ -2084,8 +2157,14 @@ function SmartAI:getEnemies(player)
 	local enemies = {}
 	-- Performance: Use cached alive players
 	local alive_players = sgs.qlist_cached(self.room:getAlivePlayers(), "alive_players_enemies")
+	local names,target,other=relationScan(self,player,true)
 	for _,p in ipairs(alive_players)do
-		if self:isEnemy(p,player) then table.insert(enemies,p) end
+		if names then
+			local id=p:objectName()
+			if id~=target and (names[id]==true)==other then table.insert(enemies,p) end
+		elseif self:isEnemy(p,player) then
+			table.insert(enemies,p)
+		end
 	end
 	return enemies
 end
@@ -2672,6 +2751,14 @@ function SmartAI:filterEvent(event,player,data)
 			end
 		elseif event==sgs.CardsMoveOneTime then
 			local move = data:toMoveOneTime()
+			-- Callbacks, filterData and cache invalidation above still run for
+			-- every seat. For a pile draw only the receiving observer has hand
+			-- work. Keep transfers, visibility changes and fenji on the full path.
+			if not move.from and move.to and move.to_place==sgs.Player_PlaceHand
+			and move.to:objectName()~=player:objectName()
+			and move.reason.m_reason==sgs.CardMoveReason_S_REASON_DRAW
+			and move.reason.m_skillName~="fenji"
+			and not move.from_places:contains(sgs.Player_PlaceHand) then return end
 			local mf = BeMan(self.room,move.from)
 			if move.reason.m_skillName=="fenji" then sgs.ai_fenji_target = mf end
 			for i,id in sgs.qlist(move.card_ids)do
@@ -5868,10 +5955,23 @@ function getKnownCards(player,from,flags)
 	if type(flags)~="string" then flags = "&h" end
 	local cards = {}
 	if flags:contains("h") then
-		for _,h in sgs.qlist(player:getHandcards())do
-			if h:hasFlag("visible") or from:canSeeHandcard(player)
-			or h:hasFlag("visible_"..from:objectName().."_"..player:objectName())
-			then table.insert(cards,h) end
+		-- Keep the ordered hand projection local to this read and viewer.
+		-- The pile grants and equipment below use their own visibility rules.
+		if type(from)=="userdata" and player.knownHandcardsFor then
+			for _,h in sgs.qlist(player:knownHandcardsFor(from)) do cards[#cards+1]=h end
+		else
+			local visible_hand, flag
+			for _,h in sgs.qlist(player:getHandcards())do
+				local visible=h:hasFlag("visible")
+				if not visible then
+					if visible_hand==nil then visible_hand=from:canSeeHandcard(player) end
+					if not visible_hand then
+						flag=flag or "visible_"..from:objectName().."_"..player:objectName()
+						visible=h:hasFlag(flag)
+					end
+				end
+				if visible or visible_hand then table.insert(cards,h) end
+			end
 		end
 		if flags:contains("&") then
 			for _,id in sgs.qlist(player:getHandPile())do
@@ -7618,6 +7718,15 @@ function SmartAI:findFriendsByType(prompt,player)
 	return prompt==sgs.Friend_All
 end
 
+local function hasSkipPhaseMark(room, mark)
+	-- findPlayerWithMark follows this same ordered roster and tests > 0.
+	if room.findPlayerWithMark then return room:findPlayerWithMark(mark)~=nil end
+	for _,p in sgs.list(room:getAllPlayers()) do
+		if p:getMark(mark)>0 then return true end
+	end
+	return false
+end
+
 function SmartAI:willSkipPlayPhase(player,NotContains_Null)
 	player = player or self.player
 	--add
@@ -7715,14 +7824,14 @@ function SmartAI:willSkipPlayPhase(player,NotContains_Null)
 	if player:getMark("&basuran+:+play_lun") > 0 then
 		return true
 	end
-	for _,p in sgs.list(self.room:getAllPlayers())do
-		if p:getMark("fzndz_3") > 0	then return true end
-	end
-	for _,mark in sgs.list(player:getMarkNames()) do
-		if string.find(mark, "sfofl_yufeng") and player:getMark(mark) > 0 and string.startsWith(mark, "sfofl_yufeng")  then
-			local suit = mark:split("+")[3]:split("_")[1]
-			if suit == "spade" then
-				return true
+	if hasSkipPhaseMark(self.room, "fzndz_3") then return true end
+	if not player.hasMarkWithPrefix or player:hasMarkWithPrefix("sfofl_yufeng") then
+		for _,mark in sgs.list(player:getMarkNames()) do
+			if string.find(mark, "sfofl_yufeng") and player:getMark(mark) > 0 and string.startsWith(mark, "sfofl_yufeng")  then
+				local suit = mark:split("+")[3]:split("_")[1]
+				if suit == "spade" then
+					return true
+				end
 			end
 		end
 	end
@@ -7774,14 +7883,14 @@ function SmartAI:willSkipDrawPhase(player,NotContains_Null)
 	if player:getMark("&basuran+:+draw_lun") > 0 then
 		return true
 	end
-	for _,p in sgs.list(self.room:getAllPlayers())do
-		if p:getMark("fzndz_2") > 0	then return true end
-	end
-	for _,mark in sgs.list(player:getMarkNames()) do
-		if string.find(mark, "sfofl_yufeng") and player:getMark(mark) > 0 and string.startsWith(mark, "sfofl_yufeng") then
-			local suit = mark:split("+")[3]:split("_")[1]
-			if suit == "heart" then
-				return true
+	if hasSkipPhaseMark(self.room, "fzndz_2") then return true end
+	if not player.hasMarkWithPrefix or player:hasMarkWithPrefix("sfofl_yufeng") then
+		for _,mark in sgs.list(player:getMarkNames()) do
+			if string.find(mark, "sfofl_yufeng") and player:getMark(mark) > 0 and string.startsWith(mark, "sfofl_yufeng") then
+				local suit = mark:split("+")[3]:split("_")[1]
+				if suit == "heart" then
+					return true
+				end
 			end
 		end
 	end
@@ -11746,4 +11855,9 @@ if os and os.getenv and (os.getenv("QSAN_LUA_PROFILE") or "") ~= "" then
 end
 
 -- Install after legacy/scenario definitions; unregistered old modes retain their strategy.
+local base_relations = SmartAI.isFriend==base_friend and SmartAI.isEnemy==base_enemy
 sgs.installModeAI(SmartAI)
+if base_relations then
+	installed_friend,installed_enemy=SmartAI.isFriend,SmartAI.isEnemy
+	installed_mode,installed_controller=sgs.modeAIEnabled,sgs.ControllerTagInUse
+end

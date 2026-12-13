@@ -102,6 +102,7 @@ arknight_winmusic = sgs.CreateTriggerSkillV2{
     events = {sgs.GameOver},
     frequency = sgs.Skill_NotFrequent,
     global = true,
+    record_once = true,
     on_record = function(self, event, room, player, ctx)
         ark_ensure_global_instances(room)
     end,

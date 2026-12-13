@@ -1885,8 +1885,9 @@ function ai_event(world, event)
     self._event_input = event
     self._event_estimates, self._event_estimates_seen = {}, {}
     if event.trigger_event == sgs.GameReady then initialize_event_memory(self);original_lack_initialize(self) end
-    local present = {[world.self.object_name] = true}
-    for _, player in ipairs(world.players or {}) do present[player.object_name] = true end
+    -- RoomView already validated and indexed every visible seat, including dead
+    -- players. Keep the index local to this observer and this event.
+    local present = self.room._players
     local deltas, effects = {}, {}
     self._event_policy_prefix=function() return deltas,effects end
     self._event_effect_sink = function(effect)

@@ -178,6 +178,10 @@ dl_pindi = sgs.CreateViewAsSkillV2{
 dl_pindi_extra = sgs.CreateTriggerSkillV2{
 	name = "#dl_pindi_extra",
 	global = true,
+	triggerable_filter = {mark_names = {
+		"&dl_upup", "&dl_upover", "&dl_updown", "&dl_overup", "&dl_overover",
+		"&dl_overdown", "&dl_downup", "&dl_downover", "&dl_downdown"
+	}},
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.MarkChanged, sgs.EventPhaseStart},
 	can_trigger = function(self, event, room, player, data)

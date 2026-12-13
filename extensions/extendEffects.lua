@@ -27,6 +27,7 @@ end
 
 LuaTexiao = sgs.CreateTriggerSkillV2 {
 	name = "#LuaTexiao",
+	triggerable_filter = {package = "extendeffects"},
 	events = { sgs.FinishJudge },
 	global = true,
 	frequency = sgs.Skill_Compulsory,
@@ -52,6 +53,7 @@ LuaTexiao = sgs.CreateTriggerSkillV2 {
 --=============================--
 LuaTexiaoWujie = sgs.CreateTriggerSkillV2 {
 	name = "#LuaTexiaoWujie",
+	triggerable_filter = {package = "extendeffects"},
 	events = { sgs.CardUsed, sgs.CardResponded },
 	global = true,
 	frequency = sgs.Skill_Compulsory,
@@ -78,6 +80,7 @@ LuaTexiaoWujie = sgs.CreateTriggerSkillV2 {
 
 lianpoeffect = sgs.CreateTriggerSkillV2{
 	name = "#lianpoeffect",
+	triggerable_filter = {package = "extendeffects"},
 	global = true,
 	frequency = sgs.Skill_Compulsory,
 	events = {sgs.EventPhaseStart,sgs.GameOverJudge},

@@ -1,10 +1,4 @@
-﻿-- Exact native liveness counting for a global distance callback in 50P.
-local perf50_native_skill_scan = sgs.GetConfig("50PNativeSkillScan", true)
-if os and os.getenv and os.getenv("QSAN_50P_NATIVE_SKILL_SCAN") == "0" then
-    perf50_native_skill_scan = false
-end
-
-module("extensions.lol2015",package.seeall)--【NeonFire LOL 0519】for 0405 by NeonFire
+﻿module("extensions.lol2015",package.seeall)--【NeonFire LOL 0519】for 0405 by NeonFire
 extension = sgs.Package("lol2015")
 
 lol_jiansu = sgs.CreateDistanceSkillV2{
@@ -2430,8 +2424,10 @@ lol_bjfh_wDistance = sgs.CreateDistanceSkillV2{
 		local from = ctx:getPrimary()
 		local to = ctx:getSecondary()
 		if not (from and to) then return nil end
+		local ncut = math.abs(to:getMark("lol_bjfh_w") - from:getMark("lol_bjfh_w"))
+		if ncut == 0 then return 0 end
 		local n = 1
-		if perf50_native_skill_scan and from:getGameMode() == "50p" then
+		if sgs.useLargeRoomSkillScan and sgs.useLargeRoomSkillScan(from:getGameMode()) then
 			-- Keep the original +1 even for a dead source; only siblings are counted.
 			n = n + from:getAliveSiblings():length()
 		else
@@ -2439,8 +2435,6 @@ lol_bjfh_wDistance = sgs.CreateDistanceSkillV2{
 				if p:isAlive() then n = n + 1 end
 			end
 		end
-		local ncut = math.abs(to:getMark("lol_bjfh_w") - from:getMark("lol_bjfh_w"))
-		--return ncut - math.min(ncut, n - ncut)
 		return math.max(2 * ncut - n, 0)
 	end
 }

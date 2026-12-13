@@ -1,3 +1,45 @@
+-- Shared by the extension callbacks in this rules VM. Only cache mode
+-- membership and the existing opt-outs. Owners, flags and seat order stay live.
+do
+    local modes = {["20p"]=true, ["50p"]=true, ["100p"]=true, ["1000p"]=true}
+    local function enabled(option, environment)
+        return sgs.GetConfig(option, true) and not (os and os.getenv and os.getenv(environment) == "0")
+    end
+    local skill_scan = enabled("50PNativeSkillScan", "QSAN_50P_NATIVE_SKILL_SCAN")
+    local flag_scan = enabled("50PNativeFlagScan", "QSAN_50P_NATIVE_FLAG_SCAN")
+
+    function sgs.isLargeIdentityMode(mode)
+        return modes[mode] == true
+    end
+
+    function sgs.useLargeRoomSkillScan(mode)
+        return skill_scan and modes[mode] == true
+    end
+
+    function sgs.largeRoomMayHaveSkillOwner(player, skill_name)
+        if not skill_scan or not player then return true end
+        local mode = player:getGameMode()
+        if not modes[mode] then return true end
+        -- A correction can refer to a dead source or a player outside this room.
+        local room = sgs.Sanguosha:currentRoom()
+        if not room or room:getMode() ~= mode or not room.findPlayerBySkillName then return true end
+        if room:findPlayerByObjectName(player:objectName(), true) ~= player then return true end
+        if player:hasSkill(skill_name, true) then return true end
+        if room:getPlayers():length() ~= player:getSiblings(true):length() then return true end
+        return room:findPlayerBySkillName(skill_name, true) ~= nil
+    end
+
+    function sgs.largeRoomHasFlag(room, flag)
+        if flag_scan and modes[room:getMode()] and room.findPlayerWithFlag then
+            return room:findPlayerWithFlag(flag) ~= nil
+        end
+        for _, p in sgs.qlist(room:getAllPlayers()) do
+            if p:hasFlag(flag) then return true end
+        end
+        return false
+    end
+end
+
 sgs.shifa_skills = {}
 sgs.wangxing_skills = {}
 function addToSkills(...)
@@ -244,6 +286,8 @@ function RandomList(rl)
 	return rl
 end
 function BeMan(room, owner, dead)
+	-- A draw from the pile has no source player or object name to resolve.
+	if owner == nil then return nil end
 	if type(owner) == "userdata" then
 		owner = owner:objectName()
 	end
@@ -2033,6 +2077,7 @@ if hcv then
 end
 OnSkillTrigger = sgs.CreateTriggerSkillV2 {
 	name = "#OnSkillTrigger",
+	triggerable_filter = {move_endpoint_or_discard = true},
 	global = true,
 	priority = { 9, 9, 9, 0, 1 },
 	frequency = sgs.Skill_Compulsory,
