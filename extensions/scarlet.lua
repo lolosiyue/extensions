@@ -5566,18 +5566,24 @@ s4_txbw_yishi = sgs.CreateTriggerSkillV2 {
         do
             local mycard = player:getTag("s4_txbw_general_duel_card"):toCard()
             local changecard
-            if duel.from:objectName() == player:objectName() then
+            if duel.from == player:objectName() then
                 local first = room:findPlayerByObjectName(duel.tos[1])
                 changecard = first:getTag("s4_txbw_general_duel_card"):toCard()
             else
                 changecard = from:getTag("s4_txbw_general_duel_card"):toCard()
             end
-            player:setTag("s4_txbw_general_duel_card", sgs.QVariant(changecard))
-            if duel.from:objectName() == player:objectName() then
+            local qv_changecard = sgs.QVariant()
+            qv_changecard:setValue(changecard)
+            player:setTag("s4_txbw_general_duel_card", qv_changecard)
+            if duel.from == player:objectName() then
                 local first = room:findPlayerByObjectName(duel.tos[1])
-                first:setTag("s4_txbw_general_duel_card", sgs.QVariant(mycard))
+                local qv_mycard = sgs.QVariant()
+                qv_mycard:setValue(mycard)
+                first:setTag("s4_txbw_general_duel_card", qv_mycard)
             else
-                from:setTag("s4_txbw_general_duel_card", sgs.QVariant(mycard))
+                local qv_mycard = sgs.QVariant()
+                qv_mycard:setValue(mycard)
+                from:setTag("s4_txbw_general_duel_card", qv_mycard)
             end
         end
         return false

@@ -5532,7 +5532,9 @@ hl_tieqi = gu_trigger("hl_tieqi", {sgs.TargetSpecified}, function(self, event, r
     local use = data:toCardUse()
     if use.from ~= owner or not use.card or not use.card:isKindOf("Slash") then return end
     for _, to in sgs.qlist(use.to) do
-        if to:isAlive() and room:askForSkillInvoke(owner, self:objectName(), sgs.QVariant(to)) then c104_tieqi(room, owner, to, use) end
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if to:isAlive() and room:askForSkillInvoke(owner, self:objectName(), qv_to) then c104_tieqi(room, owner, to, use) end
     end
 end)
 hl_tieqi_invalid = sgs.CreateInvaliditySkill {
@@ -5643,7 +5645,9 @@ local function c104_followup(room, owner, excluded)
         end
         c:deleteLater()
     end
-    if #available > 0 and room:askForSkillInvoke(owner, "hl_lizhan", sgs.QVariant(excluded)) then
+    local qv_excluded = sgs.QVariant()
+    qv_excluded:setValue(excluded)
+    if #available > 0 and room:askForSkillInvoke(owner, "hl_lizhan", qv_excluded) then
         local name = room:askForChoice(owner, "hl_lizhan", table.concat(available, "+"))
         local c = sgs.Sanguosha:cloneCard(name); c:setSkillName("hl_lizhan")
         local choices = sgs.SPlayerList()
@@ -5718,7 +5722,9 @@ hl_dingjun = gu_trigger("hl_dingjun", {sgs.MarkChanged, sgs.Damage, sgs.CardUsed
     elseif event == sgs.CardUsed then
         local use = data:toCardUse()
         if owner:getMark("&hl_dingjun_battlefield") == 0 or owner:getMark("&hl_dingjun") < 2 or not use.card or not use.card:isKindOf("Slash") or not use.from or use.from:getMark("hl_dingjun_slash-Clear") ~= 1 then return end
-        if not room:askForSkillInvoke(owner, self:objectName(), sgs.QVariant(use.from)) then return end
+        local qv_use_from = sgs.QVariant()
+        qv_use_from:setValue(use.from)
+        if not room:askForSkillInvoke(owner, self:objectName(), qv_use_from) then return end
         c104_morale(room, owner, -2)
         if not use.from:hasSkill("hl_liegong", true) then
             local parent = sgs.SkillInstanceRef(owner:objectName(), sgs.SkillInstanceKey("hl_dingjun", owner:getValidSkillInstanceIds("hl_dingjun"):first()))
@@ -5861,7 +5867,9 @@ hl_mingtan = gu_trigger("hl_mingtan", {sgs.EventPhaseStart}, function(self, even
         local c = hl_c1a05_card("dismantlement", "hl_mingtan")
         if owner:isCardLimited(c, sgs.Card_MethodUse) or not c:targetFilter(sgs.PlayerList(), target, owner)
             or owner:isProhibited(target, c) then break end
-        if room:askForChoice(owner, "hl_mingtan", "hl_mingtan_use+hl_mingtan_stop", sgs.QVariant(target)) ~= "hl_mingtan_use" then break end
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if room:askForChoice(owner, "hl_mingtan", "hl_mingtan_use+hl_mingtan_stop", qv_target) ~= "hl_mingtan_use" then break end
         room:useCard(sgs.CardUseStruct(c, owner, target), false)
     end
     if owner:isAlive() then owner:drawCards(x, "hl_mingtan") end
@@ -5874,7 +5882,9 @@ hl_mingtan = gu_trigger("hl_mingtan", {sgs.EventPhaseStart}, function(self, even
             local choices = "hl_mingtan_lose"
             if target:isAlive() and q:canSlash(target, slash, true) and not q:isCardLimited(slash, sgs.Card_MethodUse)
                 and slash:isAvailable(q) then choices = "hl_mingtan_slash+" .. choices end
-            local choice = room:askForChoice(q, "hl_mingtan", choices, sgs.QVariant(target))
+            local qv_target = sgs.QVariant()
+            qv_target:setValue(target)
+            local choice = room:askForChoice(q, "hl_mingtan", choices, qv_target)
             local used = choice == "hl_mingtan_slash" and room:askForUseSlashTo(q, target, "@hl_mingtan-slash:" .. target:objectName(), true, true, true)
             if not used then room:detachSkillFromPlayer(q, "keji") end
         end
@@ -5893,6 +5903,8 @@ hl_andu = gu_trigger("hl_andu", {sgs.EventPhaseStart, sgs.EventPhaseEnd, sgs.Eve
     end
     local enter = (event == sgs.EventPhaseStart and p == owner and p:getPhase() == sgs.Player_RoundStart)
         or (event == sgs.EventPhaseEnd and p:getPhase() == sgs.Player_Discard and p:getMark("hl_andu_discarded") == 0)
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
     if enter then
         hl_c1a05_field(room, "jiangling")
         for _, q in sgs.qlist(room:getAlivePlayers()) do
@@ -5907,7 +5919,7 @@ hl_andu = gu_trigger("hl_andu", {sgs.EventPhaseStart, sgs.EventPhaseEnd, sgs.Eve
             else q:removeTag("hl_andu_grants") end
         end
     elseif event == sgs.EventPhaseStart and p ~= owner and p:getPhase() == sgs.Player_Finish
-        and hl_c1a05_infield(room, "jiangling") and gu_invoke(owner, "hl_andu", sgs.QVariant(p)) then
+        and hl_c1a05_infield(room, "jiangling") and gu_invoke(owner, "hl_andu", qv_p) then
         if p:getMark("hl_andu_keji-Clear") > 0 then
             local ids = sgs.IntList()
             for _, c in sgs.qlist(p:getCards("he")) do if c:isKindOf("Slash") and owner:canGet(p, c:getEffectiveId()) then ids:append(c:getEffectiveId()) end end
@@ -5979,7 +5991,9 @@ hl_hedou = gu_trigger("hl_hedou", {sgs.TargetSpecified}, function(self, event, r
     if #choices == 0 or not gu_invoke(owner, "hl_hedou", data) then return end
     owner:setTag("hl_hedou_use", data)
     local to = room:askForPlayerChosen(owner, use.to, "hl_hedou", "@hl_hedou-target", false, true)
-    owner:setTag("hl_hedou_target", sgs.QVariant(to))
+    local qv_to = sgs.QVariant()
+    qv_to:setValue(to)
+    owner:setTag("hl_hedou_target", qv_to)
     local choice = room:askForChoice(owner, "hl_hedou", table.concat(choices, "+"), data)
     owner:removeTag("hl_hedou_use")
     owner:removeTag("hl_hedou_target")
@@ -6154,7 +6168,9 @@ hl_qingzhan = gu_active("hl_qingzhan", 1, 0, 0, gu_one, gu_one_feasible,
             for _, pair in ipairs({{source, opponent}, {opponent, source}}) do
                 if stopped() then break end
                 local actor, target = pair[1], pair[2]
-                local choice = room:askForChoice(actor, "hl_qingzhan", "slash+losehp", sgs.QVariant(target))
+                local qv_target = sgs.QVariant()
+                qv_target:setValue(target)
+                local choice = room:askForChoice(actor, "hl_qingzhan", "slash+losehp", qv_target)
                 -- A cancelled Slash request is the HP-loss choice; no free pass.
                 if choice ~= "slash" or not room:askForUseSlashTo(actor, target,
                     "@hl_qingzhan-slash:" .. target:objectName(), false, true, false) then
@@ -6380,7 +6396,9 @@ hl_quanxue_clear = gu_record("#hl_quanxue_clear", {sgs.TurnStart}, function(self
     for _, owner in sgs.qlist(room:getAlivePlayers()) do
         if owner ~= player and owner:hasSkill("hl_dingli") and owner:getMark("hl_dingli_lun") == 0 then
             local difference = owner:getHp() - player:getHp()
-            if gu_invoke(owner, "hl_dingli", sgs.QVariant(player)) then
+            local qv_player = sgs.QVariant()
+            qv_player:setValue(player)
+            if gu_invoke(owner, "hl_dingli", qv_player) then
                 room:setPlayerMark(owner, "hl_dingli_lun", 1)
                 if difference <= 0 then
                     local recover = sgs.RecoverStruct(); recover.who = owner; recover.recover = 1
@@ -6583,7 +6601,9 @@ hl_tianxiang = sgs.CreateTriggerSkillV2 {
     on_effect_target = function(self, event, room, p, ctx, target)
         local damage = ctx.original_data:toDamage(); damage.to = target; damage.transfer = true; damage.transfer_reason = "hl_tianxiang"
         room:damage(damage)
-        local choice = room:askForChoice(p, "hl_tianxiang", "one+losthp", sgs.QVariant(target))
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        local choice = room:askForChoice(p, "hl_tianxiang", "one+losthp", qv_target)
         if target:isAlive() then target:drawCards(choice == "one" and 1 or math.min(5, target:getLostHp()), "hl_tianxiang") end
         return true
     end,
@@ -6796,7 +6816,9 @@ hl_lunce = gu_trigger("hl_lunce", {sgs.RoundStart, sgs.EventPhaseStart, sgs.Card
             end
         elseif player:getPhase() == sgs.Player_Finish and not player:getTag("hl_lunce_slash_damage"):toBool() then
             for _, plan in ipairs(plans) do
-                if plan == "lower" and owner:isAlive() and player:isAlive() and gu_invoke(owner, "hl_lunce", sgs.QVariant(player)) then
+                local qv_player = sgs.QVariant()
+                qv_player:setValue(player)
+                if plan == "lower" and owner:isAlive() and player:isAlive() and gu_invoke(owner, "hl_lunce", qv_player) then
                     local cards = room:askForExchange(owner, "hl_lunce", 3, 0, true, "@hl_lunce-give:" .. player:objectName(), true)
                     if cards then
                         if cards:subcardsLength() > 0 then room:obtainCard(player, cards, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, owner:objectName(), player:objectName(), "hl_lunce", ""), false) end
@@ -6960,9 +6982,13 @@ hl_zuzhou_filter = sgs.CreateFilterSkill {
 }
 extension_hl:addSkills(hl_zuzhou_filter)
 hl_zuzhou = gu_trigger("hl_zuzhou", {sgs.TurnStart}, function(self, event, room, p, data, owner)
-    if not p or not p:isAlive() or not gu_invoke(owner, "hl_zuzhou", sgs.QVariant(p)) then return end
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    if not p or not p:isAlive() or not gu_invoke(owner, "hl_zuzhou", qv_p) then return end
     room:loseHp(owner, 1, true, owner, "hl_zuzhou")
-    local choice = room:askForChoice(owner, "hl_zuzhou", "slash_to_jink+jink_to_slash", sgs.QVariant(p))
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local choice = room:askForChoice(owner, "hl_zuzhou", "slash_to_jink+jink_to_slash", qv_p)
     room:setPlayerMark(p, choice == "slash_to_jink" and "hl_zuzhou_slash" or "hl_zuzhou_jink", 1)
     if not p:hasSkill("#hl_zuzhou_filter") then room:acquireSkill(p, "#hl_zuzhou_filter") end
     room:filterCards(p, p:getHandcards(), true)
@@ -7943,7 +7969,9 @@ hlxg_tianming = gu_trigger("hlxg_tianming", {sgs.TargetConfirmed}, function(self
     c204_tianming(room, owner, self:objectName())
     if not owner:isAlive() then return end
     local q = room:askForPlayerChosen(owner, room:getAlivePlayers(), self:objectName(), "@hlxg_tianming", true, true)
-    if q and gu_invoke(q, self:objectName(), sgs.QVariant(owner)) then c204_tianming(room, q, self:objectName()) end
+    local qv_owner = sgs.QVariant()
+    qv_owner:setValue(owner)
+    if q and gu_invoke(q, self:objectName(), qv_owner) then c204_tianming(room, q, self:objectName()) end
 end)
 hlxg_mizhao = gu_active("hlxg_mizhao", 1, 0, 999, gu_one, gu_one_feasible,
     function(self, room, source, targets)
@@ -7984,7 +8012,9 @@ local function c204_rende(name, extended)
             room:addPlayerMark(source, name .. "-PlayClear", self:subcardsLength())
             gu_obtain(room, to, self:getSubcards(), name)
             if not source:isAlive() then return end
-            if extended and to:isAlive() and gu_invoke(source, name .. "_red", sgs.QVariant(to)) then
+            local qv_to = sgs.QVariant()
+            qv_to:setValue(to)
+            if extended and to:isAlive() and gu_invoke(source, name .. "_red", qv_to) then
                 room:setPlayerMark(to, name .. "_red_" .. source:objectName(), 1)
             end
             if old < 2 and source:getMark(name .. "-PlayClear") >= 2 then
@@ -8058,7 +8088,9 @@ local function c204_jijiang_supply(source, name)
     local room = source:getRoom()
     for _, q in sgs.qlist(room:getOtherPlayers(source)) do
         if q:hasLordSkillKingdom("shu", source) then
-            local c = room:askForCard(q, "slash", "@" .. name .. ":" .. source:objectName(), sgs.QVariant(source), sgs.Card_MethodResponse, source, false, name, true)
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            local c = room:askForCard(q, "slash", "@" .. name .. ":" .. source:objectName(), qv_source, sgs.Card_MethodResponse, source, false, name, true)
             if c then
                 room:setCardFlag(c, name .. "_" .. source:objectName() .. "_" .. q:objectName())
                 room:setCardFlag(c, "YUANBEN")
@@ -8134,9 +8166,11 @@ hljx_jijiang_liubei_bonus = gu_record("#hljx_jijiang_liubei_bonus", {sgs.CardUse
     local c = event == sgs.CardUsed and data:toCardUse().card or data:toCardResponse().m_card
     if not c or not c:isKindOf("Slash") then return end
     for _, owner in sgs.qlist(room:getAlivePlayers()) do
+        local qv_owner = sgs.QVariant()
+        qv_owner:setValue(owner)
         if owner ~= p and owner:hasLordSkill("hljx_jijiang_liubei") and owner:getPhase() == sgs.Player_NotActive
             and owner:getMark("hljx_jijiang_liubei_bonus-Clear") == 0
-            and gu_invoke(p, "hljx_jijiang_liubei_bonus", sgs.QVariant(owner)) then
+            and gu_invoke(p, "hljx_jijiang_liubei_bonus", qv_owner) then
             room:setPlayerMark(owner, "hljx_jijiang_liubei_bonus-Clear", 1)
             owner:drawCards(1, "hljx_jijiang_liubei")
         end
@@ -8436,7 +8470,9 @@ hlxg_jijiang_liubei3 = sgs.CreateTriggerSkillV2 {
             if q ~= to and q:hasLordSkillKingdom("shu", p) and q:inMyAttackRange(to) then attackers:append(q) end
         end
         local q = room:askForPlayerChosen(p, attackers, self:objectName(), "@hlxg_jijiang_liubei3-attacker:" .. to:objectName(), false, true)
-        if room:askForChoice(q, self:objectName(), "slash+skip", sgs.QVariant(to)) == "slash" then
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if room:askForChoice(q, self:objectName(), "slash+skip", qv_to) == "slash" then
             local c = sgs.Sanguosha:cloneCard("slash", sgs.Card_NoSuit, 0); c:setSkillName(self:objectName())
             local use = sgs.CardUseStruct(); use.card = c; use.from = q; use.to:append(to)
             room:useCard(use, false); c:deleteLater()
@@ -8731,7 +8767,9 @@ local function c206_jijiang_supply(source)
     local room = source:getRoom()
     for _, q in sgs.qlist(room:getOtherPlayers(source)) do
         if q:hasLordSkillKingdom("shu", source) then
-            local supplied = room:askForCard(q, "slash", "@hlxg_jijiang_liuchan-slash:" .. source:objectName(), sgs.QVariant(source), sgs.Card_MethodResponse, source, false, "hlxg_jijiang_liuchan", true)
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            local supplied = room:askForCard(q, "slash", "@hlxg_jijiang_liuchan-slash:" .. source:objectName(), qv_source, sgs.Card_MethodResponse, source, false, "hlxg_jijiang_liuchan", true)
             if supplied then
                 local c = sgs.Sanguosha:cloneCard(supplied:objectName(), supplied:getSuit(), supplied:getNumber())
                 c:addSubcard(supplied); c:setSkillName("hlxg_jijiang_liuchan")
@@ -9114,13 +9152,17 @@ hlxg_qinwangCard = sgs.CreateSkillCard {
         for _, p in sgs.qlist(room:getOtherPlayers(source)) do
             if not source:isAlive() then break end
             if p:isAlive() and p:hasLordSkillKingdom("shu", source) then
-                local c = room:askForCard(p, "BasicCard", "@hlxg_qinwang-give:" .. source:objectName(), sgs.QVariant(source), sgs.Card_MethodNone, source, false, "hlxg_qinwang")
+                local qv_source = sgs.QVariant()
+                qv_source:setValue(source)
+                local c = room:askForCard(p, "BasicCard", "@hlxg_qinwang-give:" .. source:objectName(), qv_source, sgs.Card_MethodNone, source, false, "hlxg_qinwang")
                 if c then
                     -- Per recipient/per physical card marks survive the card leaving the hand.
                     local ids = c:isVirtualCard() and c:getSubcards() or gu_ids({c})
                     for _, id in sgs.qlist(ids) do room:setPlayerMark(source, "hlxg_qinwang_" .. id .. "-Clear", 1) end
                     room:obtainCard(source, c, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, p:objectName(), source:objectName(), "hlxg_qinwang", ""), false)
-                    if p:isAlive() and gu_invoke(source, "hlxg_qinwang", sgs.QVariant(p)) then p:drawCards(1, "hlxg_qinwang") end
+                    local qv_p = sgs.QVariant()
+                    qv_p:setValue(p)
+                    if p:isAlive() and gu_invoke(source, "hlxg_qinwang", qv_p) then p:drawCards(1, "hlxg_qinwang") end
                 end
             end
         end
@@ -11978,8 +12020,10 @@ hlxg_quji = sgs.CreateViewAsSkillV2 {
     create_card = function(self, request) local c = hlxg_qujiCard:clone(); c:addSubcards(request:getSelectedCardIds()); c:setSkillName("hlxg_quji"); return c end,
 }
 hlxg_junbing = gu_trigger("hlxg_junbing", {sgs.EventPhaseStart}, function(self, event, room, player, data, p)
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
     if not player or player:getPhase() ~= sgs.Player_Finish or player:getHandcardNum() >= player:getHp()
-        or not gu_invoke(player, self:objectName(), sgs.QVariant(p)) then return end
+        or not gu_invoke(player, self:objectName(), qv_p) then return end
     player:drawCards(1, self:objectName())
     if player:isDead() or p:isDead() then return end
     local n = player:getHandcardNum()
@@ -12562,8 +12606,10 @@ hlxg_anxian = gu_trigger("hlxg_anxian", {sgs.TargetSpecified, sgs.TargetConfirmi
     if event == sgs.TargetSpecified then
         if use.from ~= owner or use.card:getSkillName() == "hlxg_anxian" then return end
         for _, to in sgs.qlist(use.to) do
+            local qv_to = sgs.QVariant()
+            qv_to:setValue(to)
             if to ~= owner and to:isAlive() and not to:isKongcheng()
-                and gu_invoke(owner, "hlxg_anxian", sgs.QVariant(to)) then
+                and gu_invoke(owner, "hlxg_anxian", qv_to) then
                 room:askForDiscard(to, "hlxg_anxian", 1, 1, false, false)
             end
         end
@@ -12724,8 +12770,10 @@ hljx_tianyi = gu_trigger("hljx_tianyi", {sgs.EventPhaseStart, sgs.Damage, sgs.Ta
             -- Snapshot only the original targets: targets added by this skill do not grant another pindian.
             local original = {}; for _, to in sgs.qlist(use.to) do table.insert(original, to) end
             for _, to in ipairs(original) do
+                local qv_to = sgs.QVariant()
+                qv_to:setValue(to)
                 if owner:isAlive() and to:isAlive() and owner:canPindian(to)
-                    and gu_invoke(owner, name, sgs.QVariant(to)) and owner:pindian(to, name, nil) and owner:isAlive() then
+                    and gu_invoke(owner, name, qv_to) and owner:pindian(to, name, nil) and owner:isAlive() then
                     local candidates = sgs.SPlayerList()
                     for _, extra in sgs.qlist(room:getOtherPlayers(owner)) do
                         if not use.to:contains(extra) and owner:canSlash(extra, use.card,
@@ -12764,7 +12812,9 @@ hljx_hanzhan = gu_trigger("hljx_hanzhan", {sgs.AskforPindianCard, sgs.Pindian},
         if not pd or not pd.from or not pd.to or (pd.from ~= owner and pd.to ~= owner) then return end
         if event == sgs.AskforPindianCard then
             local other = pd.from == owner and pd.to or pd.from
-            if other:isKongcheng() or not gu_invoke(owner, self:objectName(), sgs.QVariant(other)) then return end
+            local qv_other = sgs.QVariant()
+            qv_other:setValue(other)
+            if other:isKongcheng() or not gu_invoke(owner, self:objectName(), qv_other) then return end
             if other == pd.from then pd.from_card = other:getRandomHandCard()
             else pd.to_card = other:getRandomHandCard() end
             data:setValue(pd)
@@ -12789,7 +12839,9 @@ hlxg_jixuCard = sgs.CreateSkillCard {
         -- Gather every private answer before revealing any answer or applying effects.
         local answers, wrong = {}, {}
         for _, to in ipairs(targets) do
-            answers[to:objectName()] = room:askForChoice(to, "hlxg_jixu", "has+absent", sgs.QVariant(source))
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            answers[to:objectName()] = room:askForChoice(to, "hlxg_jixu", "has+absent", qv_source)
         end
         for _, to in ipairs(targets) do
             local choice = answers[to:objectName()]
@@ -12957,7 +13009,9 @@ hlxg_chongwei = gu_trigger("hlxg_chongwei", {sgs.GameStart, sgs.EventPhaseStart}
     if not owner:isKongcheng() and owner:canDiscard(owner, "h") then table.insert(choices, "damage") end
     if p:getHp() <= owner:getHp() and owner:canGet(p, "h") then table.insert(choices, "obtain") end
     if #choices == 1 then return end
-    local choice = room:askForChoice(owner, self:objectName(), table.concat(choices, "+"), sgs.QVariant(p))
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local choice = room:askForChoice(owner, self:objectName(), table.concat(choices, "+"), qv_p)
     if choice == "cancel" then return end
     if choice == "damage" then
         if not room:askForDiscard(owner, self:objectName(), 1, 1, false, false) then return end
@@ -13436,7 +13490,9 @@ hlxg_lijun = gu_trigger("hlxg_lijun" .. "$", {sgs.CardFinished}, function(self, 
         or owner:getMark("hlxg_lijun_phase") > 0 then return end
     room:setPlayerMark(owner, "hlxg_lijun_phase", 1)
     owner:drawCards(1, "hlxg_lijun")
-    if from:isAlive() and owner:isAlive() and gu_invoke(owner, "hlxg_lijun", sgs.QVariant(from)) then from:drawCards(1, "hlxg_lijun") end
+    local qv_from = sgs.QVariant()
+    qv_from:setValue(from)
+    if from:isAlive() and owner:isAlive() and gu_invoke(owner, "hlxg_lijun", qv_from) then from:drawCards(1, "hlxg_lijun") end
 end)
 hlxg_lijun_reset = gu_record("#hlxg_lijun_reset", {sgs.EventPhaseChanging}, function(self, event, room, p, data)
     for _, q in sgs.qlist(room:getAllPlayers()) do room:setPlayerMark(q, "hlxg_lijun_phase", 0) end
@@ -13468,7 +13524,9 @@ end)
 hlxg_yanzhu = gu_active("hlxg_yanzhu", 1, 0, 0, gu_one, gu_one_feasible, function(self, room, source, targets)
     local to = targets[1]
     local choices = source:getMark("hlxg_yanzhu_modified") > 0 and "discard" or "discard+equip"
-    if room:askForChoice(source, "hlxg_yanzhu", choices, sgs.QVariant(to)) == "equip" then
+    local qv_to = sgs.QVariant()
+    qv_to:setValue(to)
+    if room:askForChoice(source, "hlxg_yanzhu", choices, qv_to) == "equip" then
         local ids = sgs.IntList(); for _, gc in sgs.qlist(to:getEquips()) do if source:canGet(to, gc:getEffectiveId()) then ids:append(gc:getEffectiveId()) end end; gu_obtain(room, source, ids, "hlxg_yanzhu")
         room:setPlayerMark(source, "hlxg_yanzhu_modified", 1)
         room:changeTranslation(source, "hlxg_yanzhu", 1)
@@ -13592,7 +13650,9 @@ hljx_yinghun_sunjian = gu_trigger("hljx_yinghun_sunjian", {sgs.EventPhaseStart},
     local q = room:askForPlayerChosen(owner, room:getOtherPlayers(owner), self:objectName(), "@hljx_yinghun_sunjian", true, true)
     if not q then return end
     local x = owner:getLostHp()
-    if room:askForChoice(owner, self:objectName(), "draw+discard", sgs.QVariant(q)) == "draw" then
+    local qv_q = sgs.QVariant()
+    qv_q:setValue(q)
+    if room:askForChoice(owner, self:objectName(), "draw+discard", qv_q) == "draw" then
         if x > 0 then q:drawCards(x, self:objectName()) end
     else
         q:drawCards(1, self:objectName())
@@ -13785,7 +13845,9 @@ local function c206_gift(name, male, extra)
             local card = sgs.Sanguosha:getCard(id)
             local hand = room:getCardPlace(id) == sgs.Player_PlaceHand
             local equip = card:isKindOf("EquipCard") and target:hasEquipArea(card:toEquipCard():location())
-            local mode = hand and (equip and room:askForChoice(source, name, "give+equip", sgs.QVariant(target)) or "give") or "equip"
+            local qv_target = sgs.QVariant()
+            qv_target:setValue(target)
+            local mode = hand and (equip and room:askForChoice(source, name, "give+equip", qv_target) or "give") or "equip"
             if mode == "give" then
                 room:obtainCard(target, card, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, source:objectName(), target:objectName(), name, ""), false)
             else
@@ -13802,7 +13864,9 @@ local function c206_gift(name, male, extra)
             if source:isAlive() then c206_recover(room, source, source) end
             if extra and source:isAlive() then
                 source:drawCards(1, name)
-                if target:isAlive() and gu_invoke(source, name, sgs.QVariant(target)) then
+                local qv_target = sgs.QVariant()
+                qv_target:setValue(target)
+                if target:isAlive() and gu_invoke(source, name, qv_target) then
                     if target:getHp() < source:getHp() then c206_recover(room, target, source)
                     else target:drawCards(1, name) end
                 end
@@ -13873,11 +13937,15 @@ hlxg_wujian_sunshangxiang2_residue = sgs.CreateTargetModSkillV2 {
     end,
 }
 hlxg_liangzhu = gu_trigger("hlxg_liangzhu", {sgs.HpRecover}, function(self, event, room, p, data, owner)
-    if not p or p:getPhase() ~= sgs.Player_Play or not gu_invoke(owner, self:objectName(), sgs.QVariant(p)) then return end
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    if not p or p:getPhase() ~= sgs.Player_Play or not gu_invoke(owner, self:objectName(), qv_p) then return end
     room:setPlayerMark(owner, "hlxg_liangzhu_used", 1)
     local choices = "selfdraw+targetdraw"
     if p:getWeapon() and owner:canGet(p, p:getWeapon():getEffectiveId()) then choices = choices .. "+weapon" end
-    local choice = room:askForChoice(owner, self:objectName(), choices, sgs.QVariant(p))
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local choice = room:askForChoice(owner, self:objectName(), choices, qv_p)
     if choice == "selfdraw" then owner:drawCards(1, self:objectName())
     elseif choice == "targetdraw" then p:drawCards(2, self:objectName())
     elseif p:getWeapon() and owner:canGet(p, p:getWeapon():getEffectiveId()) then room:obtainCard(owner, p:getWeapon(), self:objectName(), true) end
@@ -13959,7 +14027,9 @@ hlxg_jieyin_sunshangxiang3 = gu_active("hlxg_jieyin_sunshangxiang3", 1, 1, 1,
         local to = targets[1]; local c = sgs.Sanguosha:getCard(self:getSubcards():first())
         local equip = c:isKindOf("EquipCard") and to:hasEquipArea(c:getRealCard():toEquipCard():location())
         local hand = from:handCards():contains(c:getEffectiveId())
-        if equip and (not hand or room:askForChoice(from, "hlxg_jieyin_sunshangxiang3", "give+equip", sgs.QVariant(to)) == "equip") then
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if equip and (not hand or room:askForChoice(from, "hlxg_jieyin_sunshangxiang3", "give+equip", qv_to) == "equip") then
             local slot = c:getRealCard():toEquipCard():location(); local old = to:getEquip(slot)
             if old then room:throwCard(old, to, from) end
             room:moveCardTo(c, from, to, sgs.Player_PlaceEquip, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_PUT, from:objectName(), "hlxg_jieyin_sunshangxiang3", ""), true)
@@ -14069,7 +14139,9 @@ local function hl02_jiuyuan(name, enhanced)
         if p == lord and r.card and r.card:isKindOf("Peach") and r.who and r.who ~= lord and r.who:hasLordSkillKingdom("wu", lord) then
             r.recover = r.recover + 1; data:setValue(r)
         elseif p ~= lord and p:hasLordSkillKingdom("wu", lord) and ((enhanced and p:getPhase() ~= sgs.Player_NotActive) or (not enhanced and r.card and r.card:isKindOf("Peach") and r.who == p)) then
-            if gu_invoke(p, name, sgs.QVariant(lord)) then
+            local qv_lord = sgs.QVariant()
+            qv_lord:setValue(lord)
+            if gu_invoke(p, name, qv_lord) then
                 hl02_recover(room, lord, p, name); p:drawCards(1, name); return true
             end
         end
@@ -14807,7 +14879,9 @@ hljx_tianxiang = gu_trigger("hljx_tianxiang", {sgs.DamageInflicted}, function(se
     damage.transfer_reason = self:objectName()
     room:damage(damage)
     if to:isAlive() then
-        local choice = room:askForChoice(owner, self:objectName(), "one+lost", sgs.QVariant(to))
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        local choice = room:askForChoice(owner, self:objectName(), "one+lost", qv_to)
         local n = choice == "one" and 1 or math.min(5, to:getLostHp())
         if n > 0 then to:drawCards(n, self:objectName()) end
     end
@@ -14979,7 +15053,9 @@ hlxg_jianchu = gu_trigger("hlxg_jianchu", {sgs.TargetSpecified}, function(self, 
     local use = data:toCardUse()
     if use.from ~= owner or not use.card or not use.card:isKindOf("Slash") then return end
     for _, to in sgs.qlist(use.to) do
-        if owner:isAlive() and to:isAlive() and owner:canDiscard(to, "he") and gu_invoke(owner, self:objectName(), sgs.QVariant(to)) then
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if owner:isAlive() and to:isAlive() and owner:canDiscard(to, "he") and gu_invoke(owner, self:objectName(), qv_to) then
             local id = room:askForCardChosen(owner, to, "he", self:objectName(), false, sgs.Card_MethodDiscard)
             room:throwCard(id, to, owner)
             if to:isAlive() then room:obtainCard(to, use.card, self:objectName(), true) end
@@ -15025,8 +15101,10 @@ hljx_jianchu = gu_trigger("hljx_jianchu", {sgs.TargetSpecified}, function(self, 
     local use = data:toCardUse()
     if p ~= owner or use.from ~= owner or not use.card or not use.card:isKindOf("Slash") then return end
     for _, to in sgs.qlist(use.to) do
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
         if owner:isAlive() and to:isAlive() and owner:canDiscard(to, "he")
-            and gu_invoke(owner, self:objectName(), sgs.QVariant(to)) then
+            and gu_invoke(owner, self:objectName(), qv_to) then
             local id = room:askForCardChosen(owner, to, "he", self:objectName(), false, sgs.Card_MethodDiscard)
             if id >= 0 then
                 local basic = sgs.Sanguosha:getCard(id):isKindOf("BasicCard")
@@ -15807,7 +15885,9 @@ hlxg_qianxin_record = gu_record("#hlxg_qianxin_record", {sgs.EventPhaseStart}, f
     end
     for _, source in sgs.qlist(room:getAllPlayers()) do
         if senders[source:objectName()] and p:isAlive() then
-            local choice = room:askForChoice(p, "hlxg_qianxin", "draw+maxcards", sgs.QVariant(source))
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            local choice = room:askForChoice(p, "hlxg_qianxin", "draw+maxcards", qv_source)
             if choice == "draw" then
                 if source:isAlive() then source:drawCards(2, "hlxg_qianxin") end
             else room:addPlayerMark(p, "hlxg_qianxin_penalty-Clear", 2) end
@@ -16060,8 +16140,12 @@ hlxg_guzheng_record = gu_record("#hlxg_guzheng_record", {sgs.EventPhaseStart, sg
         if not all:contains(id) then all:append(id) end
         if move.from_places:at(i) == sgs.Player_PlaceHand and not hand:contains(id) then hand:append(id) end
     end
-    current:setTag("hlxg_guzheng_all", gu_variant(all))
-    current:setTag("hlxg_guzheng_hand", gu_variant(hand))
+    local qv_all = sgs.QVariant()
+    qv_all:setValue(all)
+    current:setTag("hlxg_guzheng_all", qv_all)
+    local qv_hand = sgs.QVariant()
+    qv_hand:setValue(hand)
+    current:setTag("hlxg_guzheng_hand", qv_hand)
 end, nil, {move_to = sgs.Player_DiscardPile})
 hlxg_guzheng = gu_trigger("hlxg_guzheng", {sgs.EventPhaseEnd}, function(self, event, room, player, data, owner)
     if not player or player == owner or player:getPhase() ~= sgs.Player_Discard then return end
@@ -16069,7 +16153,9 @@ hlxg_guzheng = gu_trigger("hlxg_guzheng", {sgs.EventPhaseEnd}, function(self, ev
     for _, id in sgs.qlist(player:getTag("hlxg_guzheng_hand"):toIntList()) do
         if room:getCardPlace(id) == sgs.Player_DiscardPile then hand:append(id) end
     end
-    if hand:isEmpty() or not gu_invoke(owner, self:objectName(), sgs.QVariant(player)) then return end
+    local qv_player = sgs.QVariant()
+    qv_player:setValue(player)
+    if hand:isEmpty() or not gu_invoke(owner, self:objectName(), qv_player) then return end
     room:fillAG(hand, owner)
     local id = room:askForAG(owner, hand, false, self:objectName())
     room:clearAG(owner)
@@ -16241,7 +16327,9 @@ hlxg_jizhong = gu_active("hlxg_jizhong", 1, 0, 0, gu_one, gu_one_feasible,
         target:drawCards(2, "hlxg_jizhong")
         if not target:isAlive() then return end
         if target:getMark("&hlxg_xinzhong") == 0 then
-            local choice = room:askForChoice(target, "hlxg_jizhong", "hlxg_follower+hlxg_give", sgs.QVariant(owner))
+            local qv_owner = sgs.QVariant()
+            qv_owner:setValue(owner)
+            local choice = room:askForChoice(target, "hlxg_jizhong", "hlxg_follower+hlxg_give", qv_owner)
             if choice == "hlxg_follower" then room:setPlayerMark(target, "&hlxg_xinzhong", 1)
             else hlxg_take_three(room, owner, target) end
         else hlxg_take_three(room, owner, target) end
@@ -16373,8 +16461,10 @@ hlxg_songshu = gu_active("hlxg_songshu", nil, 0, 0,
     function(self, room, source, targets)
         room:setPlayerMark(source, "hlxg_songshu-PlayClear", 1)
         local target = targets[1]
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
         if source:pindian(target, "hlxg_songshu") then room:setPlayerMark(source, "hlxg_songshu-PlayClear", 0)
-        elseif source:isAlive() and gu_invoke(source, "hlxg_songshu", sgs.QVariant(target)) then
+        elseif source:isAlive() and gu_invoke(source, "hlxg_songshu", qv_target) then
             source:drawCards(2, "hlxg_songshu")
             if target:isAlive() then target:drawCards(2, "hlxg_songshu") end
         end
@@ -16938,7 +17028,9 @@ hlxg_bushi = gu_trigger("hlxg_bushi", {sgs.Damaged, sgs.Damage}, function(self, 
     if not target then return end
     for i = 1, d.damage do
         if not owner:isAlive() or not target:isAlive() or owner:getPile("hlxg_yishe_rice"):isEmpty() then break end
-        if room:askForSkillInvoke(owner, self:objectName(), sgs.QVariant(target)) then
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if room:askForSkillInvoke(owner, self:objectName(), qv_target) then
             local id = c208_rice(room, owner, self:objectName(), false)
             if id >= 0 then room:obtainCard(target, id, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, owner:objectName(), target:objectName(), "hlxg_bushi", ""), false) end
         end
@@ -16984,7 +17076,9 @@ hlxg_jujian = gu_trigger("hlxg_jujian", {sgs.EventPhaseStart},
         if not card or not owner:isAlive() then return false end
         local target = room:askForPlayerChosen(owner, room:getAlivePlayers(), self:objectName(), "@hlxg_jujian-target", false, true)
         if not target then return false end
-        local choice = room:askForChoice(target, self:objectName(), "draw+recover+reset", sgs.QVariant(owner))
+        local qv_owner = sgs.QVariant()
+        qv_owner:setValue(owner)
+        local choice = room:askForChoice(target, self:objectName(), "draw+recover+reset", qv_owner)
         if choice == "draw" then target:drawCards(2, self:objectName())
         elseif choice == "recover" then room:recover(target, sgs.RecoverStruct(self:objectName(), owner, 1))
         else
@@ -17096,7 +17190,9 @@ local function hl_pojun_effect(self, event, room, player, data, owner)
     for _, target in sgs.qlist(use.to) do
         if not owner:isAlive() then break end
         local maximum = math.min(target:getHp(), target:getCards("hej"):length())
-        if target:isAlive() and maximum > 0 and gu_invoke(owner, name, sgs.QVariant(target)) then
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if target:isAlive() and maximum > 0 and gu_invoke(owner, name, qv_target) then
             local ids = sgs.IntList()
             for i = 1, maximum do
                 local id = room:askForCardChosen(owner, target, "hej", name, false, sgs.Card_MethodNone, ids, true)
@@ -17305,8 +17401,10 @@ hlxg_guangao = gu_trigger("hlxg_guangao", {sgs.CardUsed},
     function(self, event, room, player, data, owner)
         local use = data:toCardUse()
         if not use.card or not use.card:isKindOf("Slash") or not use.from then return end
+        local qv_owner = sgs.QVariant()
+        qv_owner:setValue(owner)
         if use.from ~= owner and not use.to:contains(owner) and not use.from:isProhibited(owner, use.card)
-            and use.from:askForSkillInvoke(self:objectName(), sgs.QVariant(owner)) then
+            and use.from:askForSkillInvoke(self:objectName(), qv_owner) then
             use.to:append(owner)
             room:sortByActionOrder(use.to)
             data:setValue(use)
@@ -17549,8 +17647,10 @@ hlxg_qingxi = gu_trigger("hlxg_qingxi", {sgs.TargetSpecified}, function(self, ev
     if use.from ~= owner or p ~= owner or not use.card
         or not (use.card:isKindOf("Slash") or use.card:isKindOf("Duel")) then return end
     for _, target in sgs.qlist(use.to) do
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
         if owner:isAlive() and target:isAlive()
-            and gu_invoke(owner, self:objectName(), sgs.QVariant(target)) then
+            and gu_invoke(owner, self:objectName(), qv_target) then
             local n = 0
             for _, other in sgs.qlist(room:getOtherPlayers(owner)) do
                 if owner:inMyAttackRange(other) then n = n + 1 end
@@ -17562,7 +17662,9 @@ hlxg_qingxi = gu_trigger("hlxg_qingxi", {sgs.TargetSpecified}, function(self, ev
             end
             local choices = available >= n and "discard+damage" or "damage"
             target:setTag("hlxg_qingxi_count", sgs.QVariant(n))
-            local choice = room:askForChoice(target, self:objectName(), choices, sgs.QVariant(owner))
+            local qv_owner = sgs.QVariant()
+            qv_owner:setValue(owner)
+            local choice = room:askForChoice(target, self:objectName(), choices, qv_owner)
             target:removeTag("hlxg_qingxi_count")
             if choice == "discard" then
                 if n > 0 then
@@ -17697,7 +17799,9 @@ hlxg_xingshuai = gu_trigger("hlxg_xingshuai$", {sgs.Dying}, function(self, event
     room:removePlayerMark(owner, "@hlxg_xingshuai")
     local names = {}
     for _, other in sgs.qlist(room:getOtherPlayers(owner)) do
-        if other:hasLordSkillKingdom("wei", owner) and room:askForChoice(other, "hlxg_xingshuai", "yes+no", sgs.QVariant(owner)) == "yes" then
+        local qv_owner = sgs.QVariant()
+        qv_owner:setValue(owner)
+        if other:hasLordSkillKingdom("wei", owner) and room:askForChoice(other, "hlxg_xingshuai", "yes+no", qv_owner) == "yes" then
             table.insert(names, other:objectName())
             local recover = sgs.RecoverStruct(); recover.who = other; recover.recover = 1
             room:recover(owner, recover)
@@ -17776,7 +17880,9 @@ hlxg_lingren = gu_trigger("hlxg_lingren", {sgs.TargetSpecified}, function(self, 
     room:setPlayerMark(owner, "hlxg_lingren-PlayClear", 1)
     local guesses = {}
     for _, kind in ipairs({"basic", "trick", "equip"}) do
-        guesses[kind] = room:askForChoice(owner, self:objectName(), kind .. "_yes+" .. kind .. "_no", sgs.QVariant(to)) == kind .. "_yes"
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        guesses[kind] = room:askForChoice(owner, self:objectName(), kind .. "_yes+" .. kind .. "_no", qv_to) == kind .. "_yes"
     end
     local has = {basic = false, trick = false, equip = false}
     for _, c in sgs.qlist(to:getHandcards()) do
@@ -18647,7 +18753,9 @@ hlxg_duliang = gu_active("hlxg_duliang", 1, 0, 0,
         local id = room:askForCardChosen(source, target, "h", "hlxg_duliang", false, sgs.Card_MethodGet)
         if not source:canGet(target, id) then return end; room:obtainCard(source, id, "hlxg_duliang", false)
         if target:isDead() or source:isDead() then return end
-        if room:askForChoice(source, "hlxg_duliang", "watch+draw", sgs.QVariant(target)) == "watch" then
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if room:askForChoice(source, "hlxg_duliang", "watch+draw", qv_target) == "watch" then
             local ids = room:getNCards(2)
             room:fillAG(ids, target)
             room:askForAG(target, ids, true, "hlxg_duliang")
@@ -18769,7 +18877,9 @@ local function c209_mieji(name, revised)
                 sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_PUT, source:objectName(), name, ""), true)
             local to = targets[1]
             if not to:isAlive() then return end
-            local choice = room:askForChoice(to, name, "trick+discard", sgs.QVariant(source))
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            local choice = room:askForChoice(to, name, "trick+discard", qv_source)
             if choice == "trick" then
                 if revised then
                     local c = room:askForExchange(to, name, 1, 1, true, "@" .. name .. "-trick", true, "TrickCard")
@@ -19359,7 +19469,9 @@ hlxg_lulve = gu_trigger("hlxg_lulve", {sgs.EventPhaseStart}, function(self, even
     if candidates:isEmpty() then return end
     local to = room:askForPlayerChosen(owner, candidates, self:objectName(), "@hlxg_lulve", true, true)
     if not to then return end
-    local choice = room:askForChoice(to, self:objectName(), "give+turnover", sgs.QVariant(owner))
+    local qv_owner = sgs.QVariant()
+    qv_owner:setValue(owner)
+    local choice = room:askForChoice(to, self:objectName(), "give+turnover", qv_owner)
     if choice == "give" then
         gu_obtain(room, owner, to:handCards(), self:objectName())
         if owner:isAlive() then owner:turnOver() end
@@ -19493,7 +19605,9 @@ hlxg_dingpanCard = sgs.CreateSkillCard {
         local target = targets[1]
         target:drawCards(1, "hlxg_dingpan")
         if not target:isAlive() then return end
-        local choice = room:askForChoice(target, "hlxg_dingpan", "discard+obtain", sgs.QVariant(source))
+        local qv_source = sgs.QVariant()
+        qv_source:setValue(source)
+        local choice = room:askForChoice(target, "hlxg_dingpan", "discard+obtain", qv_source)
         if choice == "discard" then
             if source:isAlive() and source:canDiscard(target, "e") then
                 local id = room:askForCardChosen(source, target, "e", "hlxg_dingpan", false, sgs.Card_MethodDiscard)
@@ -19829,7 +19943,9 @@ hljx_enyuan = gu_trigger("hljx_enyuan", {sgs.CardsMoveOneTime, sgs.Damaged}, fun
         local from = room:findPlayerByObjectName(m.from:objectName())
         local to = room:findPlayerByObjectName(m.to:objectName())
         if not from or not to then return end
-        if to == owner and from:isAlive() and gu_invoke(owner, name, sgs.QVariant(from)) then from:drawCards(1, name) end
+        local qv_from = sgs.QVariant()
+        qv_from:setValue(from)
+        if to == owner and from:isAlive() and gu_invoke(owner, name, qv_from) then from:drawCards(1, name) end
         if from == owner and owner:isAlive() then owner:drawCards(1, name) end
     elseif p == owner then
         local d = data:toDamage()
@@ -19883,7 +19999,9 @@ hljx_xuanhuo = gu_trigger("hljx_xuanhuo", {sgs.EventPhaseEnd}, function(self, ev
         end
     end
     table.insert(choices, "take")
-    local choice = room:askForChoice(to, name, table.concat(choices, "+"), sgs.QVariant(victim))
+    local qv_victim = sgs.QVariant()
+    qv_victim:setValue(victim)
+    local choice = room:askForChoice(to, name, table.concat(choices, "+"), qv_victim)
     if choice ~= "take" and victim and victim:isAlive() then
         local c = sgs.Sanguosha:cloneCard(choice, sgs.Card_NoSuit, 0)
         c:setSkillName(name)
@@ -19964,7 +20082,9 @@ hlxg_guanwei = gu_trigger("hlxg_guanwei", {sgs.EventPhaseEnd}, function(self, ev
     local match = false
     for suit = sgs.Card_Spade, sgs.Card_Diamond do if p:getMark("hlxg_guanwei_suit" .. tostring(suit) .. "-Clear") >= 2 then match = true end end
     if not match then return end
-    local c = room:askForCard(owner, "..", "@hlxg_guanwei:" .. p:objectName(), sgs.QVariant(p), sgs.Card_MethodDiscard, nil, false, self:objectName())
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local c = room:askForCard(owner, "..", "@hlxg_guanwei:" .. p:objectName(), qv_p, sgs.Card_MethodDiscard, nil, false, self:objectName())
     if not c then return end
     room:setPlayerMark(owner, "hlxg_guanwei_used-Clear", 1)
     if p:isAlive() then p:drawCards(2, self:objectName()); if p:isAlive() then p:insertPhase(sgs.Player_Play) end end
@@ -20209,7 +20329,9 @@ hlxg_feijun = gu_active("hlxg_feijun", 1, 1, 1, gu_one, gu_one_feasible,
         if not table.contains(names, target:objectName()) then table.insert(names, target:objectName()) end
         gu_setnames(source, "hlxg_feijun_targets", names)
         if not source:isAlive() or not target:isAlive() then return end
-        local choice = room:askForChoice(source, "hlxg_feijun", "give+equip", sgs.QVariant(target))
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        local choice = room:askForChoice(source, "hlxg_feijun", "give+equip", qv_target)
         if choice == "give" then
             if target:isNude() then return end
             local c = room:askForExchange(target, "hlxg_feijun", 1, 1, true, "@hlxg_feijun-give:" .. source:objectName(), false)
@@ -20333,9 +20455,15 @@ hlxg_huguan = gu_trigger("hlxg_huguan", {sgs.PreCardUsed}, function(self, event,
     local use = data:toCardUse()
     if not p or p:getPhase() ~= sgs.Player_Play or not use.card or not use.card:isRed()
         or p:getMark("hlxg_huguan_red-PlayClear") ~= 1 then return end
-    if not gu_invoke(owner, self:objectName(), sgs.QVariant(p)) then return end
-    local suit = room:askForChoice(owner, self:objectName(), "spade+club+heart+diamond", sgs.QVariant(p))
-    local choice = room:askForChoice(owner, self:objectName(), "show+protect", sgs.QVariant(p))
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    if not gu_invoke(owner, self:objectName(), qv_p) then return end
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local suit = room:askForChoice(owner, self:objectName(), "spade+club+heart+diamond", qv_p)
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    local choice = room:askForChoice(owner, self:objectName(), "show+protect", qv_p)
     if choice == "show" then
         room:setPlayerMark(p, "hlxg_huguan_show_" .. suit .. "-Clear", 1)
     else
@@ -20344,7 +20472,9 @@ hlxg_huguan = gu_trigger("hlxg_huguan", {sgs.PreCardUsed}, function(self, event,
 end)
 hlxg_mingluan = gu_trigger("hlxg_mingluan", {sgs.EventPhaseStart}, function(self, event, room, p, data, owner)
     if not p or p == owner or p:getPhase() ~= sgs.Player_Finish or owner:getMark("hlxg_mingluan_recovered-Clear") == 0 then return end
-    if not gu_invoke(owner, self:objectName(), sgs.QVariant(p)) then return end
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    if not gu_invoke(owner, self:objectName(), qv_p) then return end
     local n = p:getHandcardNum()
     if n > 0 then owner:drawCards(n, self:objectName()) end
     if owner:isAlive() and owner:getHandcardNum() > 5 then
@@ -21217,7 +21347,9 @@ hljx_lieren = gu_trigger("hljx_lieren", {sgs.TargetSpecified}, function(self, ev
     local use = data:toCardUse()
     if use.from ~= owner or not use.card or not use.card:isKindOf("Slash") then return end
     for _, q in sgs.qlist(use.to) do
-        if owner:isAlive() and q:isAlive() and owner:canPindian(q) and gu_invoke(owner, self:objectName(), sgs.QVariant(q)) then
+        local qv_q = sgs.QVariant()
+        qv_q:setValue(q)
+        if owner:isAlive() and q:isAlive() and owner:canPindian(q) and gu_invoke(owner, self:objectName(), qv_q) then
             local pd = owner:pindianSelect(q, self:objectName())
             if pd then
                 local id = pd.to_card:getEffectiveId()
@@ -21318,7 +21450,9 @@ hlxg_zhuandui = gu_trigger("hlxg_zhuandui", {sgs.TargetSpecified, sgs.TargetConf
         table.insert(opponents, use.from)
     end
     for _, to in ipairs(opponents) do
-        if to and owner:canPindian(to) and gu_invoke(owner, self:objectName(), sgs.QVariant(to)) and owner:pindian(to, self:objectName()) then
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if to and owner:canPindian(to) and gu_invoke(owner, self:objectName(), qv_to) and owner:pindian(to, self:objectName()) then
             owner:drawCards(1, self:objectName())
             use = data:toCardUse()
             if event == sgs.TargetSpecified then
@@ -21467,7 +21601,7 @@ hlxg_qiaoshuo_effect = gu_trigger("#hlxg_qiaoshuo_effect", {sgs.PreCardUsed, sgs
         if c:isKindOf("Collateral") then
             local victims = sgs.SPlayerList()
             for _, v in sgs.qlist(room:getOtherPlayers(to)) do if to:canSlash(v) then victims:append(v) end end
-            if not victims:isEmpty() then to:setTag("attachTarget", sgs.QVariant(room:askForPlayerChosen(p, victims, "hlxg_qiaoshuo", "@hlxg_qiaoshuo-victim"))); use.to:append(to) end
+            if not victims:isEmpty() then local qv_victim = sgs.QVariant(); qv_victim:setValue(room:askForPlayerChosen(p, victims, "hlxg_qiaoshuo", "@hlxg_qiaoshuo-victim")); to:setTag("attachTarget", qv_victim); use.to:append(to) end
         else use.to:append(to) end
         room:sortByActionOrder(use.to)
     elseif choice == "remove" then use.to:removeOne(room:askForPlayerChosen(p, use.to, "hlxg_qiaoshuo", "@hlxg_qiaoshuo-remove")) end
@@ -22617,7 +22751,9 @@ hlxg_bingzheng = gu_trigger("hlxg_bingzheng", {sgs.EventPhaseEnd}, function(self
     local to = room:askForPlayerChosen(p, room:getAlivePlayers(), self:objectName(), "@hlxg_bingzheng", true, true)
     if not to then return end
     local choices = to:isKongcheng() and "draw" or "draw+discard"
-    if room:askForChoice(p, self:objectName(), choices, sgs.QVariant(to)) == "draw" then to:drawCards(1, self:objectName())
+    local qv_to = sgs.QVariant()
+    qv_to:setValue(to)
+    if room:askForChoice(p, self:objectName(), choices, qv_to) == "draw" then to:drawCards(1, self:objectName())
     else room:askForDiscard(to, self:objectName(), 1, 1, false, false) end
     if to:isAlive() and p:isAlive() and to:getHandcardNum() == to:getHp() then
         p:drawCards(1, self:objectName())
@@ -22657,7 +22793,9 @@ end, true)
 hlxg_baonve = gu_trigger("hlxg_baonve" .. "$", {sgs.Damage}, function(self, event, room, p, data, owner)
     local damage = data:toDamage(); local from = damage.from
     if not owner:hasLordSkill("hlxg_baonve") or not from or from == owner or not from:isAlive() or not from:hasLordSkillKingdom("qun", owner) then return end
-    if not gu_invoke(from, "hlxg_baonve", sgs.QVariant(owner)) then return end
+    local qv_owner = sgs.QVariant()
+    qv_owner:setValue(owner)
+    if not gu_invoke(from, "hlxg_baonve", qv_owner) then return end
     local judge = sgs.JudgeStruct(); judge.who = from; judge.reason = "hlxg_baonve"; judge.pattern = ".|spade"; judge.good = true
     room:judge(judge)
     if judge:isGood() and owner:isAlive() then local rec = sgs.RecoverStruct(); rec.who = from; rec.recover = 1; room:recover(owner, rec) end
@@ -22673,7 +22811,9 @@ hlxg_roulin = gu_trigger("hlxg_roulin", {sgs.TargetSpecified, sgs.TargetConfirme
         if n == 1 and ((event == sgs.TargetSpecified and to:isFemale()) or (event == sgs.TargetConfirmed and to == owner)) then n = 2 end
         result:append(n)
     end
-    use.from:setTag(key, sgs.QVariant(result))
+    local qv_result = sgs.QVariant()
+    qv_result:setValue(result)
+    use.from:setTag(key, qv_result)
 end, true)
 hlxg_jiuchi = sgs.CreateViewAsSkillV2 {
     name = "hlxg_jiuchi", n = 1, response_or_use = true,
@@ -23047,7 +23187,9 @@ hlxg_shoucheng = c212_trigger("hlxg_shoucheng", {sgs.CardsMoveOneTime}, function
     local m = data:toMoveOneTime()
     if not c212_loss(m) or p ~= m.from or not p:isAlive() or p:getPhase() ~= sgs.Player_NotActive
         or p:getHandcardNum() >= p:getHp() or owner:getMark("hlxg_shoucheng-Clear") > 0 then return end
-    if gu_invoke(owner, self:objectName(), sgs.QVariant(p)) then
+    local qv_p = sgs.QVariant()
+    qv_p:setValue(p)
+    if gu_invoke(owner, self:objectName(), qv_p) then
         room:setPlayerMark(owner, "hlxg_shoucheng-Clear", 1)
         p:drawCards(2, self:objectName())
     end
@@ -23079,7 +23221,9 @@ hlxg_jianyi_record = gu_record("#hlxg_jianyi_record", {sgs.CardsMoveOneTime, sgs
         local c = sgs.Sanguosha:getCard(id)
         if (c:isKindOf("Weapon") or c:isKindOf("Armor")) and not ids:contains(id) then ids:append(id) end
     end
-    room:setTag("hlxg_jianyi_ids", gu_variant(ids))
+    local qv_ids = sgs.QVariant()
+    qv_ids:setValue(ids)
+    room:setTag("hlxg_jianyi_ids", qv_ids)
 end, nil, {move_to = sgs.Player_DiscardPile})
 extension_hl:addSkills(hlxg_jianyi_record)
 extension_hl:insertRelatedSkills("hlxg_jianyi", "#hlxg_jianyi_record")
@@ -23108,7 +23252,9 @@ hlxg_shangyi = gu_active("hlxg_shangyi", 1, 1, 1,
         room:showAllCards(to, source)
         if to:isKongcheng() then return end
         local choices = source:isKongcheng() and "obtain" or "obtain+exchange"
-        if room:askForChoice(source, "hlxg_shangyi", choices, sgs.QVariant(to)) == "obtain" then
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if room:askForChoice(source, "hlxg_shangyi", choices, qv_to) == "obtain" then
             local id = room:askForCardChosen(source, to, "h", "hlxg_shangyi", true, sgs.Card_MethodGet)
             local black = sgs.Sanguosha:getCard(id):isBlack()
             if not source:canGet(to, id) then return end; room:obtainCard(source, id, "hlxg_shangyi", false)
@@ -23153,7 +23299,9 @@ hlxg_shenshi = c212_trigger("hlxg_shenshi", {sgs.Damaged}, function(self, event,
     local ids = to:getTag(tag):toIntList()
     local id = card:getSubcards():first()
     if not ids:contains(id) then ids:append(id) end
-    to:setTag(tag, gu_variant(ids))
+    local qv_ids = sgs.QVariant()
+    qv_ids:setValue(ids)
+    to:setTag(tag, qv_ids)
     c212_give(room, owner, to, card, self:objectName())
     card:deleteLater()
 end)
@@ -23715,8 +23863,10 @@ local function c213_weidi(self, event, room, p, data, owner)
     local to = room:askForPlayerChosen(owner, room:getOtherPlayers(owner), self:objectName(), "@" .. self:objectName() .. "-give", false, true)
     if not to then return end
     gu_obtain(room, to, selected, self:objectName())
+    local qv_to = sgs.QVariant()
+    qv_to:setValue(to)
     if color and owner:isAlive() and to:isAlive() and to:getKingdom() == "qun"
-        and gu_invoke(owner, "hljx_weidi_return", sgs.QVariant(to)) then
+        and gu_invoke(owner, "hljx_weidi_return", qv_to) then
         local opposite = color == "red" and "black" or "red"
         local n = 0
         for _, c in sgs.qlist(to:getCards("he")) do
@@ -23919,8 +24069,10 @@ local function c213_luanji_events(name, mode)
                 local d = data:toDamage()
                 if not d.card or not d.card:isKindOf("ArcheryAttack") then return end
                 if mode == 1 then room:setCardFlag(d.card, name .. "_damaged") end
+                local qv_d_to = sgs.QVariant()
+                qv_d_to:setValue(d.to)
                 if mode == 2 and d.from == owner and d.to and d.to:isAlive() and owner:getMark(name .. "_discard-Clear") < 3
-                    and owner:canDiscard(d.to, "he") and gu_invoke(owner, name, sgs.QVariant(d.to)) then
+                    and owner:canDiscard(d.to, "he") and gu_invoke(owner, name, qv_d_to) then
                     room:addPlayerMark(owner, name .. "_discard-Clear")
                     local id = room:askForCardChosen(owner, d.to, "he", name, false, sgs.Card_MethodDiscard)
                     room:throwCard(id, d.to, owner)
@@ -25125,10 +25277,14 @@ hlxg_huoxin = gu_active("hlxg_huoxin", 1, 1, 1,
         for _, suit in ipairs({"spade", "club", "heart", "diamond"}) do
             if first:getMark("&hlxg_huoxin_" .. suit .. "-Clear") == 0 then table.insert(suits, suit) end
         end
-        if #suits == 0 or not gu_invoke(source, "hlxg_huoxin", sgs.QVariant(first)) then return end
+        local qv_first = sgs.QVariant()
+        qv_first:setValue(first)
+        if #suits == 0 or not gu_invoke(source, "hlxg_huoxin", qv_first) then return end
         local suit = room:askForChoice(source, "hlxg_huoxin_suit", table.concat(suits, "+"))
         -- The suit is private: do not place it in a public mark or the recipient's prompt.
-        local choice = room:askForChoice(first, "hlxg_huoxin", "give+charm", sgs.QVariant(source))
+        local qv_source = sgs.QVariant()
+        qv_source:setValue(source)
+        local choice = room:askForChoice(first, "hlxg_huoxin", "give+charm", qv_source)
         if choice == "give" then
             local ids = c214_suit_cards(first, suit)
             if not ids:isEmpty() then
@@ -25882,7 +26038,9 @@ hlxg_sushou = gu_trigger("hlxg_sushou", {sgs.EventPhaseStart}, function(self, ev
     for _, p in sgs.qlist(room:getAlivePlayers()) do
         if p:getHandcardNum() > player:getHandcardNum() then return end
     end
-    if not gu_invoke(owner, self:objectName(), sgs.QVariant(player)) then return end
+    local qv_player = sgs.QVariant()
+    qv_player:setValue(player)
+    if not gu_invoke(owner, self:objectName(), qv_player) then return end
     room:loseHp(sgs.HpLostStruct(owner, 1, self:objectName(), owner))
     if not owner:isAlive() then return end
     local x = owner:getLostHp()
@@ -25926,7 +26084,9 @@ end)
 hlxg_zhongjie = gu_trigger("hlxg_zhongjie", {sgs.Dying}, function(self, event, room, player, data, owner)
     local dying = data:toDying()
     if not dying.who or not dying.who:isAlive() or not dying.hplost or owner:getMark("hlxg_zhongjie_lun") > 0 then return end
-    if not gu_invoke(owner, self:objectName(), sgs.QVariant(dying.who)) then return end
+    local qv_dying_who = sgs.QVariant()
+    qv_dying_who:setValue(dying.who)
+    if not gu_invoke(owner, self:objectName(), qv_dying_who) then return end
     room:setPlayerMark(owner, "hlxg_zhongjie_lun", 1)
     local recover = sgs.RecoverStruct(); recover.who = owner; recover.recover = 1
     room:recover(dying.who, recover)
@@ -25946,7 +26106,9 @@ local function c214_05_targets(self, event, room, player, data, owner)
                 if not use.to:contains(p) and not owner:isProhibited(p, use.card) then candidates:append(p) end
             end
             if candidates:isEmpty() then break end
-            owner:setTag(name .. "_card", gu_variant(use.card))
+            local qv_use_card = sgs.QVariant()
+            qv_use_card:setValue(use.card)
+            owner:setTag(name .. "_card", qv_use_card)
             local to = room:askForPlayerChosen(owner, candidates, name, "@" .. name .. "-target", true, true)
             owner:removeTag(name .. "_card")
             if not to then break end
@@ -26765,7 +26927,9 @@ hlxg_tianyi_guojia = sgs.CreateTriggerSkillV2 {
         if p:isAlive() then
             local to = room:askForPlayerChosen(p, room:getAlivePlayers(), self:objectName(), "@hlxg_tianyi_guojia-grant")
             if to then
-                to:setTag("hlxg_zuoxing_grantor", sgs.QVariant(p))
+                local qv_p = sgs.QVariant()
+                qv_p:setValue(p)
+                to:setTag("hlxg_zuoxing_grantor", qv_p)
                 room:acquireSkill(to, "hlxg_zuoxing")
             end
         end
@@ -26846,7 +27010,9 @@ hlxg_huishi_guojia2Card = sgs.CreateSkillCard {
             or (#names == 0 and source:getMaxHp() <= 2) then return end
         room:removePlayerMark(source, "@hlxg_huishi_guojia2")
         if #names > 0 then
-            local name = room:askForChoice(source, "hlxg_huishi_guojia2", table.concat(names, "+"), sgs.QVariant(to))
+            local qv_to = sgs.QVariant()
+            qv_to:setValue(to)
+            local name = room:askForChoice(source, "hlxg_huishi_guojia2", table.concat(names, "+"), qv_to)
             to:setCanWake("hlxg_huishi_guojia2", name)
         else to:drawCards(4, "hlxg_huishi_guojia2") end
         if source:isAlive() then room:loseMaxHp(source, 2, "hlxg_huishi_guojia2") end
@@ -27216,7 +27382,9 @@ hlxg_choutao = gu_trigger("hlxg_choutao", {sgs.TargetSpecified, sgs.TargetConfir
         local blocked = event == sgs.TargetSpecified or u.to:at(i) == owner
         result:append(blocked and 0 or (i < jinks:length() and jinks:at(i) or 1))
     end
-    u.from:setTag(key, sgs.QVariant(result))
+    local qv_result = sgs.QVariant()
+    qv_result:setValue(result)
+    u.from:setTag(key, qv_result)
     if u.from == owner then u.m_addHistory = false end
     data:setValue(u)
 end)
@@ -27709,14 +27877,18 @@ hlxg_zhiwei = gu_trigger("hlxg_zhiwei", {sgs.GameStart, sgs.EventPhaseStart, sgs
             if room:getCardPlace(id) == sgs.Player_DiscardPile then ids:append(id) end
         end
         owner:removeTag("hlxg_zhiwei_discard")
-        if target and not ids:isEmpty() and gu_invoke(owner, self:objectName(), sgs.QVariant(target)) then gu_obtain(room, target, ids, self:objectName()) end
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if target and not ids:isEmpty() and gu_invoke(owner, self:objectName(), qv_target) then gu_obtain(room, target, ids, self:objectName()) end
     end
 end)
 hlxg_zhente = gu_trigger("hlxg_zhente", {sgs.TargetConfirmed}, function(self, event, room, p, data, owner)
     local use = data:toCardUse()
     if p ~= owner or not use.from or use.from == owner or not use.to:contains(owner) or not use.card
         or not (use.card:isKindOf("BasicCard") or use.card:isNDTrick()) or not gu_invoke(owner, self:objectName(), data) then return end
-    if room:askForChoice(use.from, self:objectName(), "limit+nullify", sgs.QVariant(owner)) == "limit" then
+    local qv_owner = sgs.QVariant()
+    qv_owner:setValue(owner)
+    if room:askForChoice(use.from, self:objectName(), "limit+nullify", qv_owner) == "limit" then
         local color = use.card:isRed() and "red" or (use.card:isBlack() and "black" or "no_color")
         room:setPlayerCardLimitation(use.from, "use", ".|" .. color .. "|.|.", true)
     else
@@ -28139,7 +28311,9 @@ hlxg_bifa_settle = sgs.CreateRuleSkillV2 {
         local pattern = card:isKindOf("BasicCard") and "BasicCard" or card:isKindOf("TrickCard") and "TrickCard" or "EquipCard"
         local give
         if source and source:isAlive() then
-            give = room:askForCard(player, pattern .. "|.|.|hand", "@hlxg_bifa-give", sgs.QVariant(source), sgs.Card_MethodNone, source, false, "hlxg_bifa")
+            local qv_source = sgs.QVariant()
+            qv_source:setValue(source)
+            give = room:askForCard(player, pattern .. "|.|.|hand", "@hlxg_bifa-give", qv_source, sgs.Card_MethodNone, source, false, "hlxg_bifa")
         end
         room:clearAG(player)
         if give then
@@ -28182,9 +28356,11 @@ hlxg_fuyuan_record = gu_record("#hlxg_fuyuan_record", {sgs.TargetConfirmed}, fun
 end)
 hlxg_fuyuan = gu_trigger("hlxg_fuyuan", {sgs.TargetConfirmed}, function(self, event, room, player, data, owner)
     local use = data:toCardUse()
+    local qv_player = sgs.QVariant()
+    qv_player:setValue(player)
     if player and player:isAlive() and use.card and use.card:isKindOf("Slash") and use.to:contains(player)
         and use.card:getTag("hlxg_fuyuan_" .. player:objectName()):toBool()
-        and gu_invoke(owner, "hlxg_fuyuan", sgs.QVariant(player)) then player:drawCards(1, "hlxg_fuyuan") end
+        and gu_invoke(owner, "hlxg_fuyuan", qv_player) then player:drawCards(1, "hlxg_fuyuan") end
 end)
 hlxg_chendeng:addSkill(hlxg_fuyuan)
 hlxg_chendeng:addSkill(hlxg_fuyuan_record)
@@ -28233,7 +28409,9 @@ hlxg_yingshuo = gu_active("hlxg_yingshuo", nil, 1, 1,
         if not to:isAlive() or not source:isAlive() then return end
         local n = 0
         for _, c in sgs.qlist(to:getCards("he")) do if c:isKindOf("EquipCard") then n = n + 1 end end
-        local choice = n >= 2 and room:askForChoice(to, "hlxg_yingshuo", "damage+give", sgs.QVariant(source)) or "damage"
+        local qv_source = sgs.QVariant()
+        qv_source:setValue(source)
+        local choice = n >= 2 and room:askForChoice(to, "hlxg_yingshuo", "damage+give", qv_source) or "damage"
         if choice == "give" then
             local cards = room:askForExchange(to, "hlxg_yingshuo", n, 2, true, "@hlxg_yingshuo-give", false, "EquipCard")
             if cards then room:obtainCard(source, cards, sgs.CardMoveReason(sgs.CardMoveReason_S_REASON_GIVE, to:objectName(), source:objectName(), "hlxg_yingshuo", ""), false) end
@@ -28259,7 +28437,9 @@ hlxg_pindi = gu_active("hlxg_pindi", nil, 1, 1,
         local n = source:getMark("hlxg_pindi_count-Clear")
         gu_throw(room, source, self:getSubcards(), "hlxg_pindi")
         if not source:isAlive() or not to:isAlive() then return end
-        if room:askForChoice(source, "hlxg_pindi", "draw+discard", sgs.QVariant(to)) == "draw" then to:drawCards(n, "hlxg_pindi")
+        local qv_to = sgs.QVariant()
+        qv_to:setValue(to)
+        if room:askForChoice(source, "hlxg_pindi", "draw+discard", qv_to) == "draw" then to:drawCards(n, "hlxg_pindi")
         else room:askForDiscard(to, "hlxg_pindi", n, n, false, true) end
         if source:isAlive() and to:isWounded() and not source:isChained() then room:setPlayerChained(source, true) end
     end,
@@ -28272,6 +28452,8 @@ hlxg_chenqun:addSkill(hlxg_pindi)
 
 hlxg_faen = gu_trigger("hlxg_faen", {sgs.TurnedOver, sgs.ChainStateChanged, sgs.DamageInflicted}, function(self, event, room, player, data, owner)
     if not player or not player:isAlive() then return end
+    local qv_player = sgs.QVariant()
+    qv_player:setValue(player)
     if event == sgs.DamageInflicted then
         local damage = data:toDamage()
         if damage.damage <= 0 or not player:isChained() or not owner:canDiscard(owner, "he") then return end
@@ -28280,7 +28462,7 @@ hlxg_faen = gu_trigger("hlxg_faen", {sgs.TurnedOver, sgs.ChainStateChanged, sgs.
             data:setValue(damage)
             return true
         end
-    elseif (event == sgs.TurnedOver or player:isChained()) and gu_invoke(owner, "hlxg_faen", sgs.QVariant(player)) then
+    elseif (event == sgs.TurnedOver or player:isChained()) and gu_invoke(owner, "hlxg_faen", qv_player) then
         player:drawCards(1, "hlxg_faen")
     end
 end)
@@ -29021,7 +29203,9 @@ hljx_tieqi = gu_trigger("hljx_tieqi", {sgs.TargetSpecified}, function(self, even
     local key = "Jink_" .. use.card:toString()
     for i = 0, use.to:length() - 1 do
         local target = use.to:at(i)
-        if owner:isAlive() and target:isAlive() and room:askForSkillInvoke(owner, self:objectName(), sgs.QVariant(target)) then
+        local qv_target = sgs.QVariant()
+        qv_target:setValue(target)
+        if owner:isAlive() and target:isAlive() and room:askForSkillInvoke(owner, self:objectName(), qv_target) then
             room:addPlayerMark(target, "@skill_invalidity")
             room:addPlayerMark(target, "hljx_tieqi_invalid")
             for _, q in sgs.qlist(room:getAlivePlayers()) do room:filterCards(q, q:getCards("he"), true) end
@@ -30480,8 +30664,10 @@ hd_bingling = gu_trigger("hd_bingling", {sgs.TargetSpecified}, function(self, ev
     local use = data:toCardUse()
     if p ~= owner or not use.card or not use.card:isKindOf("Slash") then return end
     for _, q in sgs.qlist(use.to) do
+        local qv_q = sgs.QVariant()
+        qv_q:setValue(q)
         if owner:isAlive() and q:isAlive() and q:getCardCount(true) + q:getJudgingArea():length() >= 2
-            and owner:canDiscard(q, "hej") and gu_invoke(owner, self:objectName(), sgs.QVariant(q)) then
+            and owner:canDiscard(q, "hej") and gu_invoke(owner, self:objectName(), qv_q) then
             local ids = hd_d05_discard(room, owner, q, 2, self:objectName(), false)
             if ids:length() == 2 then
                 local a, b = sgs.Sanguosha:getCard(ids:first()), sgs.Sanguosha:getCard(ids:last())
@@ -31336,7 +31522,9 @@ hd_dingxi = gu_trigger("hd_dingxi", {sgs.CardsMoveOneTime, sgs.EventPhaseStart},
         if not hd_d13_pending[id] and c:isDamageCard() and room:getCardPlace(id) == sgs.Player_DiscardPile
             and owner:canUse(c, previous) then ids:append(id) end
     end
-    if ids:isEmpty() or not room:askForSkillInvoke(owner, self:objectName(), sgs.QVariant(previous)) then return end
+    local qv_previous = sgs.QVariant()
+    qv_previous:setValue(previous)
+    if ids:isEmpty() or not room:askForSkillInvoke(owner, self:objectName(), qv_previous) then return end
     room:fillAG(ids, owner)
     local id = room:askForAG(owner, ids, false, self:objectName())
     room:clearAG(owner)

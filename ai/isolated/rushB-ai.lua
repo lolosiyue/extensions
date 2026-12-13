@@ -1971,8 +1971,9 @@ end
 
 
 ai_skill_use["@rushB_huace"] = function(self, prompt, request)
-	local c = engineface(self,self.player:getStrategyMark("rushB_huaceName"))
-	local card = named(self,"rushB_huace",c:objectName(),{})
+	local name = prompt:match("^@rushB_huace%-ask:([%w_]+)$")
+	if not name then return "." end
+	local card = named(self,"rushB_huace",name,{})
     local dummy_use = self:aiUseCard(card, dummy(true))
     if dummy_use.card then
         if dummy_use.to:length() > 0 then
@@ -1989,15 +1990,18 @@ ai_skill_use["@rushB_huace"] = function(self, prompt, request)
 end
 
 
-ai_fill_skill.rushB_huace=function(self, options, request)
-    local inclusive = options and options.inclusive
+local function huace_name_available(player, name)
+	return player:getMark("rushB_huace"..name.."-PlayClear") < 1
+		and player:getMark("rushB_huace_failed_"..name.."-PlayClear") < 1
+end
 
+ai_fill_skill.rushB_huace=function(self, options, request)
 	memory(self,"rushB_huace",nil,true)
 	local huaces = {}
 	for _, id in sgs.qlist(self.room:getDiscardPile()) do
 		local c = engineface(self,id)
 		if (c:isKindOf("BasicCard") or c:isNDTrick()) and not (c:isKindOf("Suijiyingbian") or c:isKindOf("Jink") or c:isKindOf("Nullification") or c:isKindOf("FczhizheBasic") or c:isKindOf("FczhizheTrick") or c:isKindOf("KezhuanYing") or c:isKindOf("BigJoker") or c:isKindOf("SmallJoker")) then
-			if not table.contains(huaces, c:objectName()) and self.player:getStrategyMark("rushB_huace"..c:objectName().."-PlayClear") < 1 then table.insert(huaces, c:objectName()) end
+			if not table.contains(huaces, c:objectName()) and huace_name_available(self.player, c:objectName()) then table.insert(huaces, c:objectName()) end
 		end
 	end
 	if #huaces > 0 then
@@ -2015,11 +2019,12 @@ ai_fill_skill.rushB_huace=function(self, options, request)
 		end
 	end
 	local cards = sgs.QList2Table(self.player:getCards("he"))
+	if #cards == 0 then return end
 	local huaces = {}
 	for _, id in draw_iter(self) do
 		local c = engineface(self,id)
 		if (c:isKindOf("BasicCard") or c:isNDTrick()) and not (c:isKindOf("Suijiyingbian") or c:isKindOf("Jink") or c:isKindOf("Nullification") or c:isKindOf("FczhizheBasic") or c:isKindOf("FczhizheTrick") or c:isKindOf("KezhuanYing") or c:isKindOf("BigJoker") or c:isKindOf("SmallJoker")) then
-			if not table.contains(huaces, c:objectName()) and self.player:getStrategyMark("rushB_huace"..c:objectName().."-PlayClear") < 1 then table.insert(huaces, c:objectName()) end
+			if not table.contains(huaces, c:objectName()) and huace_name_available(self.player, c:objectName()) then table.insert(huaces, c:objectName()) end
 		end
 	end
 	for _,c in sgs.list(cards)do
@@ -2046,11 +2051,10 @@ sgs.ai_use_value.rushB_huace = 5.4
 sgs.ai_use_priority.rushB_huace = 2.8
 
 ai_skill_choice.rushB_huace = function(self, options, request)
-    local choices = options and options.choices ~= nil and table.concat(options.choices, "+") or options and (options.inquiry_scope == "ordinary_top_level" or options.inquiry_scope == "original_top_level") and "" or nil
-    local data = request and self:getDecisionData(request) or nil
-
-	if memory(self,"rushB_huace") then return ai_choice_result((memory(self,"rushB_huace")), options) end
-	local items = choices:split("+")
+	local items = {}
+	for _,name in ipairs(options and options.choices or {}) do items[#items+1] = name end
+	local planned = memory(self,"rushB_huace")
+	if table.contains(items, planned) then return ai_choice_result(planned, options) end
 	for _, pn in sgs.list(RandomList(items)) do
 		local dc = named(self,"rushB_huace",pn,{})
 		local dummy_use = self:aiUseCard(dc, dummy())
