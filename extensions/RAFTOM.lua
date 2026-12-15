@@ -810,6 +810,8 @@ end
 sgs.LoadTranslationTable {
 
 	["RAFTOM"] = "千里走单骑",
+	-- Shown in the game log when the mode prompt is accepted (发动“千里走单骑”).
+	["RAFTOM_start"] = "千里走单骑",
 
 	["reward"] = "奖励",
 	["$WelcomeToRAFTOM"] = "千里走单骑",
