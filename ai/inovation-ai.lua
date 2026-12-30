@@ -1453,8 +1453,8 @@ function SmartAI:willSkipPlayPhase(player, NotContains_Null)
 	if player:isSkipped(sgs.Player_Play) then return true end
 
 	local fuhuanghou = self.room:findPlayerBySkillName("noszhuikong")
-	if fuhuanghou and fuhuanghou:objectName() ~= player:objectName() and self:isEnemy(player, fuhuanghou)
-		and fuhuanghou:isWounded() and fuhuanghou:getHandcardNum() > 1 and not player:isKongcheng() and not self:isWeak(fuhuanghou) then
+	if fuhuanghou and fuhuanghou:objectName() ~= player:objectName() and self:isWoundedEnemyOf(player, fuhuanghou)
+		and fuhuanghou:getHandcardNum() > 1 and not player:isKongcheng() and not self:isWeak(fuhuanghou) then
 		local max_card = self:getMaxCard(fuhuanghou)
 		local player_max_card = self:getMaxCard(player)
 		if (max_card and player_max_card and max_card:getNumber() > player_max_card:getNumber()) or (max_card and max_card:getNumber() >= 12) then return true end
@@ -1475,10 +1475,7 @@ function SmartAI:willSkipPlayPhase(player, NotContains_Null)
 		end
 	end
 	if not NotContains_Null then
-		for _, p in sgs.qlist(self.room:getAllPlayers()) do
-			if self:isFriend(p, player) then friend_null = friend_null + getCardsNum("Nullification", p, self.player) end
-			if self:isEnemy(p, player) then friend_null = friend_null - getCardsNum("Nullification", p, self.player) end
-		end
+		friend_null = self:estimateNullificationBalance(player, self.room:getAllPlayers(), true)
 	end
 	if player:containsTrick("Indulgence") then
 		if player:containsTrick("YanxiaoCard") or self:hasSkills("keji|conghui",player) or (player:hasSkill("qiaobian") and not player:isKongcheng()) then return false end
@@ -1496,10 +1493,7 @@ function SmartAI:willSkipDrawPhase(player, NotContains_Null)
 	local friend_snatch_dismantlement = 0
 	local cp = self.room:getCurrent()
 	if not NotContains_Null then
-		for _, p in sgs.qlist(self.room:getAllPlayers()) do
-			if self:isFriend(p, player) then friend_null = friend_null + getCardsNum("Nullification", p, self.player) end
-			if self:isEnemy(p, player) then friend_null = friend_null - getCardsNum("Nullification", p, self.player) end
-		end
+		friend_null = self:estimateNullificationBalance(player, self.room:getAllPlayers(), true)
 	end
 	if cp and self.player:objectName() == cp:objectName() and self.player:objectName() ~= player:objectName() and self:isFriend(player) then
 		for _, hcard in sgs.qlist(self.player:getCards("he")) do

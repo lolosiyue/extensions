@@ -4047,7 +4047,7 @@ sgs.ai_skill_discard.mobilemoutiandu = function(self, discard_num, min_num, opti
 	local to_discard = {}
 	for _,fcard in sgs.list(cards)do
 		if #to_discard>=min_num then break end
-		for _,m in sgs.list(self.player:getMarkNames())do
+		for _,m in sgs.list(sgs.aiMarkNamesContaining(self.player, "&mobilemoutiandu+:"))do
 			if self.player:getMark(m)>0 and m:startsWith("&mobilemoutiandu+:") and m:contains(fcard:getSuitString().."_char") then
 				if isCard("ArcheryAttack",fcard,self.player)
 				or isCard("ArcheryAttack",fcard,self.player)
@@ -5036,7 +5036,7 @@ end
 
 sgs.ai_skill_use_func["#moutianxiangCard"] = function(card, use, self)
     local function hasMoutianxiangMark(player)
-        for _, mark in sgs.list(player:getMarkNames()) do
+        for _, mark in sgs.list(sgs.aiMarkNamesContaining(player, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and player:getMark(mark) > 0 then
                 return true
             end
@@ -5084,21 +5084,21 @@ sgs.ai_skill_playerchosen.moutianxiang = function(self, targets)
     targets = sgs.QList2Table(targets)
     self:sort(targets, "handcard")
     for _, friend in ipairs(targets) do
-		for _, mark in sgs.list(friend:getMarkNames()) do
+		for _, mark in sgs.list(sgs.aiMarkNamesContaining(friend, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "heart") and friend:getMark(mark) > 0 and self:needToLoseHp(friend) then
 				return friend
             end
         end
     end
    	for _, enemy in ipairs(targets) do
-        for _, mark in sgs.list(enemy:getMarkNames()) do
+        for _, mark in sgs.list(sgs.aiMarkNamesContaining(enemy, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "heart") and enemy:getMark(mark) > 0 then
 				return enemy
             end
         end
     end
    	for _, enemy in ipairs(targets) do
-        for _, mark in sgs.list(enemy:getMarkNames()) do
+        for _, mark in sgs.list(sgs.aiMarkNamesContaining(enemy, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "diamond") and enemy:getMark(mark) > 0 and self:doDisCard(enemy, "he", true, 2) then
 				return enemy
             end
@@ -5968,7 +5968,7 @@ end
 
 sgs.ai_fill_skill.olxiaofan = function(self)
 	local n = 1
-	for _,m in sgs.list(self.player:getMarkNames())do
+	for _,m in sgs.list(sgs.aiMarkNamesContaining(self.player, "&olxiaofan+:+"))do
 		if m:startsWith("&olxiaofan+:+") and self.player:getMark(m)>0 then
 			n = n+#m:split("+")-2
 			break
@@ -6022,7 +6022,7 @@ end
 sgs.ai_guhuo_card.olxiaofan = function(self,toname,class_name)
 	if self.player:getMark("olxiaofanFailed-"..self.player:getPhase().."Clear")>0 then return end
 	local n = 1
-	for _,m in sgs.list(self.player:getMarkNames())do
+	for _,m in sgs.list(sgs.aiMarkNamesContaining(self.player, "&olxiaofan+:+"))do
 		if m:startsWith("&olxiaofan+:+") and self.player:getMark(m)>0 then
 			n = n+#m:split("+")-2
 			break
