@@ -224,15 +224,31 @@ end
 --- 3. 自動去重 (Unique)。
 ---@return string[] patterns 包含所有符合條件的卡牌 objectName 的字串陣列
 function generateAllCardObjectNameTablePatterns()
-	local patterns = {}
+	local patterns, seen = {}, {}
 	for i = 0, 10000 do
 		local card = sgs.Sanguosha:getEngineCard(i)
 		if card == nil then break end
-		if (card:isKindOf("BasicCard") or card:isKindOf("TrickCard")) and not table.contains(patterns, card:objectName()) then
-			table.insert(patterns, card:objectName())
+		if card:isKindOf("BasicCard") or card:isKindOf("TrickCard") then
+			local name = card:objectName()
+			if not seen[name] then
+				seen[name] = true
+				table.insert(patterns, name)
+			end
 		end
 	end
 	return patterns
+end
+
+-- 以牌号判定，依原字串顺序输出。重复 ID 仍逐次通知及清除卡牌提示。
+local function displayedWithout(list, ids)
+	local excluded, remaining = {}, {}
+	for _, id in sgs.qlist(ids) do excluded[id] = true end
+	for _, token in pairs(list) do
+		if token ~= "" and not excluded[tonumber(token)] then
+			table.insert(remaining, token)
+		end
+	end
+	return remaining
 end
 
 --- 通用明置牌機制 (Universal Card Display Mechanism)
@@ -302,20 +318,9 @@ function UniversalCardDisplayMove(ids, movein, player, pile_name)
 		
 		-- 先清空旧的pile显示（如果有的话）
 		if #unique_list > new_ids:length() then
-			-- 不是第一次添加，需要先清空
 			local old_ids = sgs.IntList()
-			for _, v in pairs(unique_list) do
-				local id_num = tonumber(v)
-				local is_new = false
-				for _, new_id in sgs.qlist(new_ids) do
-					if id_num == new_id then
-						is_new = true
-						break
-					end
-				end
-				if not is_new then
-					old_ids:append(id_num)
-				end
+			for _, token in ipairs(displayedWithout(unique_list, new_ids)) do
+				old_ids:append(tonumber(token))
 			end
 			if not old_ids:isEmpty() then
 				local clear_move = sgs.CardsMoveStruct(old_ids, player, nil, sgs.Player_PlaceSpecial, sgs.Player_PlaceTable,
@@ -355,19 +360,7 @@ function UniversalCardDisplayMove(ids, movein, player, pile_name)
 	else
 		-- 从property中移除
 		local list = player:property(property_name):toString():split("+")
-		local new_list = {}
-		for _, l in pairs(list) do
-			local should_keep = true
-			for _, id in sgs.qlist(ids) do
-				if tonumber(l) == id then
-					should_keep = false
-					break
-				end
-			end
-			if should_keep and l ~= "" then
-				table.insert(new_list, l)
-			end
-		end
+		local new_list = displayedWithout(list, ids)
 		
 		-- 更新property
 		local pattern = sgs.QVariant()
@@ -429,6 +422,26 @@ function UniversalCardDisplayMove(ids, movein, player, pile_name)
 	end
 end
 
+-- 每次判定和结算分别读取明置牌，避免沿用其他技能结算前的状态。
+-- 只判定时首个命中即可返回，结算时按移牌次序保留每个命中。
+local function displayedDepartures(move, list, removed)
+	local displayed = {}
+	for _, token in pairs(list) do
+		local id = tonumber(token)
+		if id then displayed[id] = true end
+	end
+	for i = 0, move.card_ids:length() - 1 do
+		if move.from_places:at(i) == sgs.Player_PlaceHand then
+			local id = move.card_ids:at(i)
+			if displayed[id] then
+				if not removed then return true end
+				removed:append(id)
+			end
+		end
+	end
+	return removed ~= nil and not removed:isEmpty()
+end
+
 -- 全局触发器：统一处理所有明置牌的清理和选择逻辑
 universal_card_display_global = sgs.CreateTriggerSkillV2{
 	name = "#universal_card_display_global",
@@ -445,17 +458,7 @@ universal_card_display_global = sgs.CreateTriggerSkillV2{
 		if event == sgs.CardsMoveOneTime then
 			if not move.from then return false end
 			local displayed = move.from:property("display_cards"):toString()
-			if displayed == "" then return false end
-			local matches = false
-			for i = 0, move.card_ids:length() - 1 do
-				if move.from_places:at(i) == sgs.Player_PlaceHand then
-					for _, id in pairs(displayed:split("+")) do
-						if id ~= "" and tonumber(id) == move.card_ids:at(i) then matches = true break end
-					end
-				end
-				if matches then break end
-			end
-			if not matches then return false end
+			if displayed == "" or not displayedDepartures(move, displayed:split("+")) then return false end
 		elseif event == sgs.BeforeCardsMove then
 			local source = move.reason.m_playerId
 			if not (source and move.from and move.from:objectName() ~= source and player:objectName() == source
@@ -478,44 +481,13 @@ universal_card_display_global = sgs.CreateTriggerSkillV2{
 				if prop_value ~= "" then
 					local list = prop_value:split("+")
 					local to_remove = sgs.IntList()
-					
-					-- 遍历所有移动的卡牌，收集需要清理的明置牌
-					for i = 0, move.card_ids:length() - 1 do
-						local card_id = move.card_ids:at(i)
-						local from_place = move.from_places:at(i)
-						
-						-- 只处理从手牌离开的卡牌
-						if from_place == sgs.Player_PlaceHand then
-							-- 检查这张卡是否在明置牌列表中
-							for _, l in pairs(list) do
-								if l ~= "" and tonumber(l) == card_id then
-									to_remove:append(card_id)
-									break
-								end
-							end
-						end
-					end
-					
-					-- 一次性清理所有需要移除的明置牌
-					if not to_remove:isEmpty() then
+					if displayedDepartures(move, list, to_remove) then
 						-- 获取ServerPlayer对象
 						local from = room:findPlayerByObjectName(move.from:objectName())
 						if not from then return false end
 						
 						-- 直接从property中移除这些卡牌
-						local new_list = {}
-						for _, l in pairs(list) do
-							local should_keep = true
-							for _, id in sgs.qlist(to_remove) do
-								if tonumber(l) == id then
-									should_keep = false
-									break
-								end
-							end
-							if should_keep and l ~= "" then
-								table.insert(new_list, l)
-							end
-						end
+						local new_list = displayedWithout(list, to_remove)
 						
 						-- 更新property
 						local pattern = sgs.QVariant()

@@ -306,9 +306,16 @@ local emptyClearRevision
 local function hasPendingClear(room)
 	local revision = room.aiStateRevision and room:aiStateRevision()
 	if revision and clearRoom[1] == room and emptyClearRevision == revision then return false end
-	for _, p in sgs.qlist(room:getAllPlayers()) do
-		if p:getMark("jieying_rob_temp") > 0 or p:getTag("hunlie_global_resist_invalid"):toBool()
-			or p:getTag("hunliesp_global_resistSkill"):toBool() then return true end
+	-- 其他状态变化也会推进版本。仅在三项均缺失时省去逐座检查，
+	-- 标签存在时仍按原顺序读取布尔值，不把存在当作生效。
+	if not room.hasPlayerTag or not room.findPlayerWithMark
+		or room:findPlayerWithMark("jieying_rob_temp")
+		or room:hasPlayerTag("hunlie_global_resist_invalid")
+		or room:hasPlayerTag("hunliesp_global_resistSkill") then
+		for _, p in sgs.qlist(room:getAllPlayers()) do
+			if p:getMark("jieying_rob_temp") > 0 or p:getTag("hunlie_global_resist_invalid"):toBool()
+				or p:getTag("hunliesp_global_resistSkill"):toBool() then return true end
+		end
 	end
 	clearRoom[1], emptyClearRevision = room, revision
 	return false

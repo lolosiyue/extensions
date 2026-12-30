@@ -733,9 +733,47 @@ yj_zhengyu = sgs.CreateViewAsSkillV2{
 	end,
 }
 yongjian:addSkills(yj_zhengyu)
+-- 只在一次只读遍历中复用手牌。短列表直接查原生 QList，大批量移牌按实体 ID 建表。
+local function yjHandLookup(player, probes)
+	local hand = player:handCards()
+	if probes < 16 then return function(id) return hand:contains(id) end end
+	local held = {}
+	for i = 0, hand:length() - 1 do held[hand:at(i)] = true end
+	return function(id) return held[id] end
+end
+
+local function yjHasIncomingCard(player, ids, present, poison)
+	if not present and not poison then return false end
+	local inHand = yjHandLookup(player, ids:length())
+	for _, id in sgs.qlist(ids) do
+		if inHand(id) and ((present and CardIsPresent(id))
+			or (poison and sgs.Sanguosha:getCard(id):isKindOf("Poison"))) then
+			return true
+		end
+	end
+	return false
+end
+
+-- 用牌可嵌套移牌。每次询问后重新读取手牌，按原顺序保留仍在手中的毒。
+local function yjUpdatePoisonIds(player, ids, used)
+	table.removeOne(ids, used:getEffectiveId())
+	local count = #ids
+	if count == 0 then return end
+	local inHand = yjHandLookup(player, count)
+	local kept = 0
+	for i = 1, count do
+		local id = ids[i]
+		if inHand(id) then
+			kept = kept + 1
+			ids[kept] = id
+		end
+	end
+	for i = kept + 1, count do ids[i] = nil end
+end
+
 yj_on_trigger = sgs.CreateTriggerSkillV2{
 	name = "#yj_on_trigger",
-	triggerable_filter = {move_endpoint = true},
+	triggerable_filter = {move_endpoint = true, move_from = sgs.Player_PlaceHand, move_to = sgs.Player_PlaceHand},
 	record_once = true,
 	record_filter = {unless_skill_tag_prefix = "yj_topup_done_"},
 	frequency = sgs.Skill_Compulsory,
@@ -749,12 +787,8 @@ yj_on_trigger = sgs.CreateTriggerSkillV2{
 			local move = data:toMoveOneTime()
 			if move.to_place==sgs.Player_PlaceHand and move.to and player:objectName()==move.to:objectName() then
 				local present = player:getPhase()==sgs.Player_Play and not player:hasSkill("yj_zhengyu",true)
-				for _,id in sgs.qlist(move.card_ids) do
-					if player:handCards():contains(id) and ((present and CardIsPresent(id))
-						or (move.reason.m_reason==sgs.CardMoveReason_S_REASON_DRAW and sgs.Sanguosha:getCard(id):isKindOf("Poison"))) then
-						return self:objectName()
-					end
-				end
+				local draw = move.reason.m_reason==sgs.CardMoveReason_S_REASON_DRAW
+				if yjHasIncomingCard(player, move.card_ids, present, draw) then return self:objectName() end
 			elseif move.from and move.from_places:contains(sgs.Player_PlaceHand)
 				and player:objectName()==move.from:objectName() and player:getMark("BanPoisonEffect")<1 then
 				for i,id in sgs.qlist(move.card_ids) do
@@ -776,12 +810,15 @@ yj_on_trigger = sgs.CreateTriggerSkillV2{
 	     	local move = data:toMoveOneTime()
 			if move.to_place==sgs.Player_PlaceHand
 			and player:objectName()==move.to:objectName() then
-				local ids = {}
+				local ids, inHand = {}
 				for _,id in sgs.qlist(move.card_ids)do
-					if player:handCards():contains(id) then
+					inHand = inHand or yjHandLookup(player, move.card_ids:length())
+					if inHand(id) then
 						if player:getPhase()==sgs.Player_Play
-						and CardIsPresent(id) and not player:hasSkill("yj_zhengyu",true)
-						then room:attachSkillToPlayer(player,"yj_zhengyu") end
+						and CardIsPresent(id) and not player:hasSkill("yj_zhengyu",true) then
+							room:attachSkillToPlayer(player,"yj_zhengyu")
+							inHand = nil -- 挂接技能可能改变后续牌的归属。
+						end
 						if move.reason.m_reason==sgs.CardMoveReason_S_REASON_DRAW
 						and sgs.Sanguosha:getCard(id):isKindOf("Poison")
 						then table.insert(ids,id) end
@@ -791,12 +828,8 @@ yj_on_trigger = sgs.CreateTriggerSkillV2{
 					local tids = table.concat(ids,",")
 					room:setPlayerProperty(player,"PoisonUse",ToData(tids))
 					local c = room:askForUseCard(player,tids,"yj_poison0:")
-					if c then table.removeOne(ids,c:getEffectiveId())
-					else break end
-					for i=#ids,1,-1 do
-						if player:handCards():contains(ids[i]) then continue end
-						table.remove(ids,i)
-				end
+					if not c then break end
+					yjUpdatePoisonIds(player, ids, c)
 				end
 			elseif move.from_places:contains(sgs.Player_PlaceHand)
 			and player:objectName()==move.from:objectName()
@@ -1463,9 +1496,7 @@ zlCardOnTrigger = sgs.CreateTriggerSkillV2{
 			local move = data:toMoveOneTime()
 			if move.to_place==sgs.Player_PlaceHand and move.to and player:objectName()==move.to:objectName()
 				and player:getPhase()==sgs.Player_Play and not player:hasSkill("yj_zhengyu",true) then
-				for _,id in sgs.qlist(move.card_ids) do
-					if player:handCards():contains(id) and CardIsPresent(id) then return self:objectName() end
-				end
+				if yjHasIncomingCard(player, move.card_ids, true, false) then return self:objectName() end
 			end
 			if move.from and move.from_places:contains(sgs.Player_PlaceEquip) and player:objectName()==move.from:objectName() then
 				for i,id in sgs.qlist(move.card_ids) do
@@ -1493,12 +1524,8 @@ zlCardOnTrigger = sgs.CreateTriggerSkillV2{
 	     	local move = data:toMoveOneTime()
 			if move.to_place==sgs.Player_PlaceHand and player:objectName()==move.to:objectName()
 			and player:getPhase()==sgs.Player_Play and not player:hasSkill("yj_zhengyu",true) then
-				for _,id in sgs.qlist(move.card_ids)do
-					if player:handCards():contains(id)
-					and CardIsPresent(id) then
-						room:attachSkillToPlayer(player,"yj_zhengyu")
-						break
-					end
+				if yjHasIncomingCard(player, move.card_ids, true, false) then
+					room:attachSkillToPlayer(player,"yj_zhengyu")
 				end
 			end
 			if move.from_places:contains(sgs.Player_PlaceEquip)
@@ -3203,22 +3230,20 @@ WenheOnTrigger = sgs.CreateTriggerSkillV2{
 				end
 				if move.reason.m_skillName=="draw_phase"
 				and player:objectName()==move.to:objectName() then
-					local ids = {}
+					local ids, inHand = {}
 					for _,id in sgs.qlist(move.card_ids)do
-						if sgs.Sanguosha:getCard(id):isKindOf("Poison")
-						and player:handCards():contains(id)
-						then table.insert(ids,id) end
+						if sgs.Sanguosha:getCard(id):isKindOf("Poison") then
+							inHand = inHand or yjHandLookup(player, move.card_ids:length())
+							if inHand(id) then table.insert(ids,id) end
+						end
 					end
 					while #ids>0 do
 						local tids = table.concat(ids,",")
 						room:setPlayerProperty(player,"PoisonUse",ToData(tids))
 						local c = room:askForUseCard(player,tids,"yj_poison0:")
-						if c then table.removeOne(ids,c:getEffectiveId()) else break end
-						for i=#ids,1,-1 do
-							if player:handCards():contains(ids[i])
-							then else table.remove(ids,i) end
+						if not c then break end
+						yjUpdatePoisonIds(player, ids, c)
 					end
-				end
 				end
 				if move.from_places:contains(sgs.Player_PlaceHand)
 				and player:objectName()==move.from:objectName() and player:getMark("BanPoisonEffect")<1 then

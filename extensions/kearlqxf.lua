@@ -2538,6 +2538,10 @@ tytiejiliguduoTr = sgs.CreateTriggerSkill {
 				room:notifyWeaponRange("_tytiejiliguduo", 2)
 			end
 		else
+			-- 仍逐座拦截，仅在两个分支都不适用时省去移动结构的复制。
+			if data.moveMayLeaveOrEnter and not data:moveMayLeaveOrEnter(sgs.Player_PlaceEquip, sgs.Player_Discard) then
+				return false
+			end
 			local move = data:toMoveOneTime()
 			if move.from_places:contains(sgs.Player_PlaceEquip) then
 				for i, id in sgs.list(move.card_ids) do

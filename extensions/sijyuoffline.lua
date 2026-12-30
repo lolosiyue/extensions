@@ -40554,7 +40554,7 @@ sfofl_kc_guangyingsuo:clone(sgs.Card_Heart, 13):setParent(exclusive_cards)
 ]]
 sfofl_kc_yinyueqiang_skill = sgs.CreateTriggerSkillV2{
 	name = "sfofl_kc_yinyueqiang",
-	triggerable_filter = {move_to = sgs.Player_PlaceEquip},
+	triggerable_filter = {move_to = sgs.Player_PlaceEquip, move_endpoint = true, mark_names = {"&sfofl_nengliang"}},
 	frequency = sgs.Skill_Compulsory,
 	change_skill = true,
 	events = {sgs.EventPhaseStart, sgs.MarkChanged, sgs.CardsMoveOneTime},
