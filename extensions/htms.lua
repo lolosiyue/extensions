@@ -2210,31 +2210,19 @@ zhiyexuanze = sgs.CreateTriggerSkillV2 {
 	name = "zhiyexuanze",
 	global = true,
 	events = { sgs.DrawNCards },
-	
-
 	can_trigger = function(self, event, room, player, data)
-		local function __triggerable(_, target)
-			return target ~= nil
-			end
-		if not __triggerable(self, player) then return false end
-		local owner = room:findPlayerBySkillName(self:objectName())
-		if not owner then
-			if player:getSkillInstanceIds(self:objectName()):isEmpty() then
-				room:attachSkillToPlayer(player, self:objectName())
-			end
-			owner = player
+		if not player or data:toDraw().reason ~= "InitialHandCards" or player:getMark("@tcmfs") ~= 0 then return false end
+		-- Only the lord can enable professions. Until then there is no choice
+		-- for other seats, and an empty prompt would still dispatch ChoiceMade.
+		if player:getRole() ~= "lord" and player:getMark("zhiyexz") ~= 1 then return false end
+		if player:getSkillInstanceIds(self:objectName()):isEmpty() then
+			room:attachSkillToPlayer(player, self:objectName())
 		end
-		return self:objectName(), owner
+		return self:objectName(), player
 	end,
 	on_effect = function(self, event, room, player, ctx)
 		local player = ctx.invoker or player
 		local data = ctx.original_data
-		local room = player:getRoom()
-
-		local room = player:getRoom()
-		local draw = data:toDraw()
-		if draw.reason ~= "InitialHandCards" then return false end
-		local t = { 'zhiye:js', 'zhiye:fs', 'zhiye:ms', 'zhiye:ck', 'zhiye:dd' }
 		if player:getMark("@tcmfs") == 0 then
 			if player:getRole() == "lord" and room:askForSkillInvoke(player, "zhiyexzks1") then
 				for _, p in sgs.qlist(room:getAlivePlayers()) do
@@ -2244,13 +2232,14 @@ zhiyexuanze = sgs.CreateTriggerSkillV2 {
 				msg.type = "#zhiyejieshao"
 				room:sendLog(msg)
 			end
-			local sample = {}
-			if (player:getRole() == "lord" or player:getRole() == "renegade") and player:getMark("zhiyexz") == 1 then
-				sample = Table2TableSample(t, 0)
-			elseif (player:getRole() == "loyalist" or player:getRole() == "rebel") and player:getMark("zhiyexz") == 1 then
-				sample = Table2TableSample(t, 2)
+			if player:getMark("zhiyexz") ~= 1 then return false end
+			local role = player:getRole()
+			local sample = { 'zhiye:js', 'zhiye:fs', 'zhiye:ms', 'zhiye:ck', 'zhiye:dd' }
+			if role == "loyalist" or role == "rebel" then
+				sample = Table2TableSample(sample, 2)
+			elseif role ~= "lord" and role ~= "renegade" then
+				return false
 			end
-			printTable(sample, 0, 2)
 			local choice = room:askForChoice(player, self:objectName(), table.concat(sample, '+'), data)
 			if choice == 'zhiye:js' then
 				player:gainMark("@zhiyejs")
