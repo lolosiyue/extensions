@@ -803,7 +803,7 @@ end
 -- smart-ai.lua:4115–4145. Two-argument friendship/enmity use the
 -- viewer predicates (including controller links), never a foreign AI matrix.
 -- Keep the donor's getter order: friends are tested before seat arithmetic;
--- enemies after it, and getNumBySeat recomputes the destination per player.
+-- enemies after it. Only the pure seat count can use a snapshot prefix sum.
 -- [S03] Seat relations, effect queries and Slash predicates
 function SmartAIView:getEnemyNumBySeat(from, to, target, include_neutral)
     local players = strategy_call(self.room, "getAlivePlayers")
@@ -836,6 +836,8 @@ function SmartAIView:getFriendNumBySeat(from, to)
 end
 
 function SmartAIView:getNumBySeat(from, to)
+    local indexed = AIValue.seatCountBetween(self.room, from, to)
+    if indexed ~= nil then return indexed end
     local players = sgs.QList2Table(strategy_call(self.room, "getAlivePlayers"))
     local count = 0
     for _, player in ipairs(players) do
@@ -1344,7 +1346,7 @@ function SmartAIView:willSkipPlayPhase(player,NotContains_Null)
 	for _,p in ipairs(strategy_call(self.room, "getAllPlayers"))do
 		if strategy_call(p, "getMark","fzndz_3") > 0	then return true end
 	end
-	for _,mark in ipairs(strategy_call(player, "getMarkNames")) do
+	for _,mark in ipairs(AIValue.matchingMarkNames(player, "sfofl_yufeng", strategy_call)) do
 		if string.find(mark, "sfofl_yufeng") and strategy_call(player, "getMark",mark) > 0 and mark:sub(1,#"sfofl_yufeng")=="sfofl_yufeng"  then
 			local pieces = {}; for part in mark:gmatch("[^+]+") do pieces[#pieces+1] = part end
             if not pieces[3] then ai_unsupported("malformed public yufeng mark", mark) end
@@ -2449,7 +2451,10 @@ function SmartAIView:isCardForAcquisition(class_name,card)
     return value~=nil and value~=false
 end
 
-function getKnownCards(player, from, flags)
+local projected_hand, projected_known, projected_equips =
+    PlayerView.getHandcards, PlayerView.getKnownCards, PlayerView.getEquips
+
+local function known_cards(player, from, flags, estimate)
     if not player then return nil end
     local room = rawget(player, "_room")
     if from == nil and room then from = room:getCurrent() or room._ai and room._ai.player end
@@ -2459,12 +2464,32 @@ function getKnownCards(player, from, flags)
         if type(world) ~= "table" or type(world.self) ~= "table" or world.self.object_name ~= from:objectName() then return nil end
     end
     flags = type(flags) == "string" and flags or "&h"
-    local cards, visible_hand = {}, 0
+    -- The stock providers already return a fresh list for this read. Append
+    -- in hand/pile/equipment order without copying that first list again.
+    local cards, visible_hand = nil, 0
     if string.find(flags, "h", 1, true) then
+        local projected = AIValue.isPlayer(player) and player.getKnownCards == projected_known
+        local owner = projected and (rawget(player, "_event_owner") or type(rawget(player, "_hand_cards")) == "table")
+        if estimate and flags == "he" and projected and not owner and player.getEquips == projected_equips then
+            local view = rawget(player, "_view")
+            local known = type(view) == "table" and rawget(view, "known_cards")
+            local equips = type(view) == "table" and rawget(view, "equips")
+            -- Only disclosed, ordinary empty arrays qualify. Unknown and
+            -- deferred projections still go through the public providers.
+            if type(known) == "table" and getmetatable(known) == nil and next(known) == nil
+                and type(equips) == "table" and getmetatable(equips) == nil and next(equips) == nil then
+                return estimate, 0
+            end
+        end
         local hand = player:getKnownCards()
         if not hand then return nil end
         visible_hand = #hand
-        for _, card in ipairs(hand) do cards[#cards + 1] = card end
+        if projected and (not owner or player.getHandcards == projected_hand) then
+            cards = hand
+        else
+            cards = AIList.new({})
+            for _, card in ipairs(hand) do cards[#cards + 1] = card end
+        end
         if string.find(flags, "&", 1, true) then
             local view = rawget(player, "_view")
             local piles = type(view) == "table" and view.piles or nil
@@ -2486,13 +2511,19 @@ function getKnownCards(player, from, flags)
             end
         end
     end
+    cards = cards or AIList.new({})
     if string.find(flags, "e", 1, true) then
         local equips = player:getEquips()
         if not equips then return nil end
         for _, card in ipairs(equips) do cards[#cards + 1] = card end
     end
-    return AIList.new(cards), visible_hand
+    return cards, visible_hand
 end
+
+function getKnownCards(player, from, flags)
+    return known_cards(player, from, flags)
+end
+local projected_cards, empty_estimate = getKnownCards, {}
 
 function SmartAIView:getKnownCards(player, from, flags)
     return getKnownCards(player or self.player, from or self.player, flags)
@@ -2552,7 +2583,13 @@ function getKnownCard(player, from, class_name, viewas, flags, return_table)
         if type(viewer) ~= "table" or viewer.object_name ~= from:objectName() then return nil end
     end
     flags = type(flags) == "string" and flags or "&h"
-    local cards, visible_hand = getKnownCards(player, from, flags)
+    local cards, visible_hand
+    if getKnownCards == projected_cards then
+        -- The empty array is private to this read-only classification loop.
+        cards, visible_hand = known_cards(player, from, flags, empty_estimate)
+    else
+        cards, visible_hand = getKnownCards(player, from, flags)
+    end
     if not cards then return nil end
     -- These printed classes never match a suit or colour string. Their
     -- view-as classification below still reads the current card and player.
@@ -2931,8 +2968,9 @@ function SmartAIView:getAllPeachNum(player)
     player = player or self.player
     local wansha = strategy_call(self.room:getCurrent() or self.player, "hasSkill", "wansha")
     for _, friend in ipairs(strategy_call(self, "getFriends", player)) do
-        local class = same_player(player, friend) and "Peach,Analeptic" or "Peach"
-        if same_player(player, friend) or not wansha then
+        local target = same_player(player, friend)
+        if target or not wansha then
+            local class = target and "Peach,Analeptic" or "Peach"
             total = total + strategy_known(getCardsNum(class, friend, self.player), "known recovery count")
         end
     end
@@ -3326,7 +3364,7 @@ function SmartAIView:canDamageHp(from, card, to)
             end
         end
     end
-    for _, mark in ipairs(strategy_call(to, "getMarkNames")) do
+    for _, mark in ipairs(AIValue.matchingMarkNames(to, "canDamage", strategy_call)) do
         if mark:sub(1,9) == "canDamage" and strategy_call(to, "getMark", mark) > 0 then
             if mark:sub(1,10) ~= "canDamage_"
                 or from and mark:endsWith(from:objectName()) then
@@ -4325,7 +4363,7 @@ function SmartAIView:willSkipDiscardPhase(player)
         if strategy_call(other, "getMark", "fzndz_4") > 0 then return true end
     end
     if strategy_call(player, "getMark", "&basuran+:+discard_lun") > 0 then return true end
-    for _, mark in ipairs(strategy_call(player, "getMarkNames")) do
+    for _, mark in ipairs(AIValue.matchingMarkNames(player, "sfofl_yufeng", strategy_call)) do
         if mark:find("sfofl_yufeng") and strategy_call(player, "getMark", mark) > 0 then
             local suit = mark:split("+")[3]:split("_")[1]
             if suit == "spade" then return true end
@@ -4373,6 +4411,27 @@ function SmartAIView:damageMinusHp(enemy,type)
 end
 
 
+-- Only the static engine copy count can be shared. An observed hand,
+-- discarded cards and the humanized RNG draw belong to each query.
+local pattern_contains, pattern_identity = table.contains, AIValue.sameLegacyIdentity
+local pattern_catalog, pattern_copies
+local function catalog_copies(name)
+    if type(ai_card_catalog) ~= "table" then ai_unsupported("card catalog is not projected", "getRestCardsNum") end
+    local fixed = table.contains == pattern_contains and AIValue.sameLegacyIdentity == pattern_identity
+    if fixed then
+        if pattern_catalog ~= ai_card_catalog then pattern_catalog, pattern_copies = ai_card_catalog, {} end
+        if pattern_copies[name] ~= nil then return pattern_copies[name] end
+    end
+    local total = 0
+    for _, row in ipairs(ai_card_catalog) do
+        if not row.banned and (row.name == name or table.contains(row.kind_of or {}, name)) then
+            total = total + (row.count or 0)
+        end
+    end
+    if fixed and total > 0 then pattern_copies[name] = total end
+    return total
+end
+
 function SmartAIView:getRestCardsNum(class_name, observer)
     local discards = strategy_call(self.room, "getDiscardCards")
     observer = observer or self.player
@@ -4402,15 +4461,7 @@ function SmartAIView:getRestCardsNum(class_name, observer)
                 first = comma + 1
             end
         end
-        -- Unbanned engine copies whose name, class or kind matches (PatternsCard).
-        if type(ai_card_catalog) ~= "table" then ai_unsupported("card catalog is not projected", "getRestCardsNum") end
-        local total = 0
-        for _, row in ipairs(ai_card_catalog) do
-            if not row.banned and (row.name == name or table.contains(row.kind_of or {}, name)) then
-                total = total + (row.count or 0)
-            end
-        end
-        return total
+        return catalog_copies(name)
     end
     local total = count(class_name)
     local humanized = strategy_known(self.world.ai_humanized, "ai_humanized")
@@ -4527,7 +4578,7 @@ function SmartAIView:willSkipDrawPhase(player, without_nullification)
     for _, other in ipairs(strategy_call(self.room, "getAllPlayers")) do
         if strategy_call(other, "getMark", "fzndz_2") > 0 then return true end
     end
-    for _, mark in ipairs(strategy_call(player, "getMarkNames")) do
+    for _, mark in ipairs(AIValue.matchingMarkNames(player, "sfofl_yufeng", strategy_call)) do
         if mark:find("sfofl_yufeng") and strategy_call(player, "getMark", mark) > 0 and mark:sub(1,#"sfofl_yufeng") == "sfofl_yufeng" then
             local pieces = {}; for piece in mark:gmatch("[^+]+") do pieces[#pieces + 1] = piece end
             if not pieces[3] then ai_unsupported("malformed public yufeng mark", mark) end

@@ -634,6 +634,9 @@ end
 
 local function snapshot_cards(player, zone, values)
     if not AIValue.isList(values) then return nil end
+    -- No identities to project for a disclosed empty zone. Give each
+    -- caller its own mutable list, without allocating a cache entry.
+    if #values == 0 then return setmetatable({}, AIList) end
     local cache=rawget(player,"_zone_card_views")
     if not cache then cache={};rawset(player,"_zone_card_views",cache)end
     local entry=cache[zone]
@@ -872,15 +875,47 @@ function PlayerView:getSkillInstanceCorrectStateValue(skill_name, instance_id, k
     return copy_value(value)
 end
 
-function PlayerView:getMarkNames()
+local mark_filter, projected_mark_names = {}, nil
+local mark_find, mark_sub, mark_starts = string.find, string.sub, string.startsWith
+
+-- Pass the filter only through the checked facade. A custom provider must
+-- receive its original arguments and unknown marks must still raise there.
+function AIValue.matchingMarkNames(player, part, query)
+    if AIValue.isPlayer(player) and player.getMarkNames == projected_mark_names
+        and string.find == mark_find and string.sub == mark_sub and string.startsWith == mark_starts then
+        if query then return query(player, "getMarkNames", mark_filter, part) end
+        return player:getMarkNames(mark_filter, part)
+    end
+    if query then return query(player, "getMarkNames") end
+    return player:getMarkNames()
+end
+
+function PlayerView:getMarkNames(filter, part)
     local view = rawget(self, "_view")
     local marks = type(view) == "table" and view.public_marks or nil
     if type(marks) ~= "table" then return nil end
+    -- Only the keys of this viewer's snapshot are stable. Strategy overrides
+    -- can change a value between calls and never introduce a new public key.
+    local needle = filter == mark_filter and part or false
+    local room = rawget(self, "_room")
+    local index
+    if room and room._ai and getmetatable(marks) == nil then
+        index = rawget(self, "_mark_names")
+        if not index or index.source ~= marks or index.view ~= view or index.request ~= room._ai.request then
+            index = {source=marks, view=view, request=room._ai.request, lists={}}
+            rawset(self, "_mark_names", index)
+        end
+        if index.lists[needle] then return AIList.new(index.lists[needle]) end
+    end
     local names = AIList.new({})
     for name in pairs(marks) do
-        if type(name) == "string" then names:append(name) end
+        if type(name) == "string" and (not needle or name:find(needle, 1, true)) then names:append(name) end
     end
     table.sort(names) -- Player::getMarkNames iterates QMap keys, not hash order.
+    if index then
+        index.lists[needle] = names
+        return AIList.new(names) -- callers can mutate the result
+    end
     return names
 end
 
@@ -1300,7 +1335,15 @@ function PlayerView:canDiscard(who, flags)
     return row[tostring(flags)]
 end
 
+local projected_judging_area
 function PlayerView:containsTrick(name)
+    -- A disclosed empty zone cannot match. Keep the ordinary provider for
+    -- deferred zones, overrides, unknown values and mutable card faces.
+    if self.getJudgingArea == projected_judging_area then
+        local view = rawget(self, "_view")
+        local rows = type(view) == "table" and rawget(view, "judging_area")
+        if type(rows) == "table" and getmetatable(rows) == nil and next(rows) == nil then return false end
+    end
     local cards = self:getJudgingArea()
     if not cards then return nil end
     for _, card in ipairs(cards) do
@@ -1734,6 +1777,7 @@ function PlayerView:getSkills()
     return skills and AIList.new(skills) or nil
 end
 
+local catalog
 -- Player::getVisibleSkillList uses the deduplicated, name-ordered skill map.
 -- Invalid instances remain visible; validity is a separate hasSkill question.
 function PlayerView:getVisibleSkillList(include_equip)
@@ -1743,13 +1787,8 @@ function PlayerView:getVisibleSkillList(include_equip)
     local skills = self:getSkills()
     if not skills then return nil end
     -- Player::hasEquipSkill: a skill named after an equipment card.
-    local equips
-    if not include_equip and type(ai_card_catalog) == "table" then
-        equips = {}
-        for _, row in ipairs(ai_card_catalog) do
-            if row.type_id == sgs.Card_TypeEquip then equips[row.name] = true end
-        end
-    end
+    local index = not include_equip and catalog()
+    local equips = index and index.equipment
     local rows, seen = {}, {}
     for _, skill in sgs.qlist(skills) do
         local name = skill:objectName()
@@ -1770,6 +1809,22 @@ function PlayerView:getVisibleSkillList(include_equip)
     return AIList.new(rows)
 end
 
+-- Share only the parsed strings, never the answer for a given seat. Weak
+-- values let transient expressions go when the VM collects between requests.
+local skill_expressions = setmetatable({}, {__mode = "v"})
+local function skill_groups(text)
+    local groups = skill_expressions[text]
+    if groups then return groups end
+    groups = {}
+    for group in string.gmatch(text .. "|", "(.-)|") do
+        local terms = {}
+        for name in string.gmatch(group .. "+", "(.-)%+") do terms[#terms + 1] = name end
+        groups[#groups + 1] = terms
+    end
+    skill_expressions[text] = groups
+    return groups
+end
+
 -- Capture the nullable provider before required_raw_methods wraps public calls.
 local has_skill = PlayerView.hasSkill
 function PlayerView:hasSkills(skill_names)
@@ -1778,9 +1833,9 @@ function PlayerView:hasSkills(skill_names)
     -- Evaluate OR-of-AND using three values: a known false term settles an AND
     -- even after unknown terms; a known true group settles the entire OR.
     local unknown = false
-    for group in string.gmatch(skill_names .. "|", "(.-)|") do
+    for _, group in ipairs(skill_groups(skill_names)) do
         local matches, group_unknown = true, false
-        for name in string.gmatch(group .. "+", "(.-)%+") do
+        for _, name in ipairs(group) do
             local value = has_skill(self, name)
             if value == false then matches = false; break end
             if value == nil then group_unknown = true end
@@ -2155,33 +2210,145 @@ function RoomView:getAlivePlayers()
     return players_in_order(self, self._world.alive_player_order)
 end
 
+-- Keep a private ordered projection for read-only queries on one viewer's
+-- snapshot. Public list results must remain fresh, mutable copies.
+local projected_alive_players, projected_has_skill, projected_players, projected_current
+local function alive_for_query(room)
+    if not room._ai or room.getAlivePlayers ~= projected_alive_players then
+        return (room:getAlivePlayers())
+    end
+    local order = room._world.alive_player_order
+    local query = rawget(room, "_alive_query")
+    if not query or query.order ~= order or query.viewer ~= room._ai.player then
+        local players = room:getAlivePlayers()
+        if not players then return nil end
+        query = {order = order, viewer = room._ai.player, players = players, holders = {}}
+        room._alive_query = query
+    end
+    return query.players, query
+end
+
+-- Only complete, built-in scalar getters have a stable numeric seat for
+-- the lifetime of this viewer's request. Never force a deferred projection.
+local seat_list, seat_ipairs = sgs.QList2Table, ipairs
+local function projected_seat(player, room)
+    if not AIValue.isPlayer(player) or rawget(player, "_room") ~= room then return end
+    local getters = rawget(player, "_scalar_methods")
+    local getter = scalar_getters.seat and scalar_getters.seat.getSeat
+    if not getter or not getters or getters.getSeat ~= getter or player.getSeat ~= getter then return end
+    local row = rawget(player, "_view")
+    local seat = type(row) == "table" and rawget(row, "seat")
+    if type(seat) == "number" and seat >= -2147483648 and seat <= 2147483647 and seat % 1 == 0 then return seat end
+end
+
+function AIValue.seatCountBetween(room, from, to)
+    if getmetatable(room) ~= RoomView or not room._ai or room.getAlivePlayers ~= projected_alive_players
+        or sgs.QList2Table ~= seat_list or ipairs ~= seat_ipairs then return end
+    local origin, destination = projected_seat(from, room), projected_seat(to, room)
+    if not origin or not destination then return end
+    local players, query = alive_for_query(room)
+    if not query or #players == 0 then return end
+    local count = #players
+    local before = query.seat_counts
+    if not before then
+        -- Preserve the original modulo interval with holes, ties and wraparound.
+        before = {[0]=0}
+        for _, player in ipairs(players) do
+            local seat = projected_seat(player, room)
+            if not seat then return end
+            local bucket = seat % count + 1
+            before[bucket] = (before[bucket] or 0) + 1
+        end
+        for i=1,count do before[i] = before[i-1] + (before[i] or 0) end
+        query.seat_counts = before
+    end
+    local first, last = origin % count, destination % count
+    return before[last] - before[first] + (last < first and count or 0)
+end
+
 function RoomView:alivePlayerCount()
-    local players = self:getAlivePlayers()
+    local players = alive_for_query(self)
     if not players then return nil end
     return #players
 end
 
--- 存活玩家裡第一個持有該技能的人。技能表不完整時回 nil，掃完沒有則也是 nil。
-function RoomView:findPlayerBySkillName(skill_name)
-    if type(skill_name) ~= "string" or skill_name == "" then return nil end
-    local players = self:getAlivePlayers()
+-- A skill lookup walks the alive order. Do not reuse a result that
+-- depended on a private skill estimate or an overridden query. First-owner
+-- calls must stop at the first match, even if later seats are unknown.
+local function find_alive_holders(room, skill_name, all)
+    local players, query = alive_for_query(room)
     if not players then return nil end
+    local holders = query and PlayerView.hasSkill == projected_has_skill
+        and type(skill_name) == "string" and query.holders
+    if holders then
+        local cached = holders[skill_name]
+        if cached == false then
+            if all then return AIList.new({}) end
+            return
+        end
+        if cached then
+            if not all then return cached.first end
+            if cached.complete then return AIList.new(cached.complete) end
+        end
+    end
+    local result = all and AIList.new({})
     for _, player in ipairs(players) do
         local has = player:hasSkill(skill_name)
         if has == nil then return nil end
-        if has then return player end
+        if holders and (rawget(player, "hasSkill") ~= nil
+            or (player ~= query.viewer and rawget(player._view, "skills_complete") ~= true)) then
+            holders = nil
+        end
+        if has then
+            if not all then
+                if holders then holders[skill_name] = {first = player} end
+                return player
+            end
+            result:append(player)
+        end
     end
+    if holders then
+        holders[skill_name] = result and result[1]
+            and {first = result[1], complete = AIList.new(result)} or false
+    end
+    if all then return result end
+end
+
+function RoomView:findPlayerBySkillName(skill_name)
+    if type(skill_name) ~= "string" or skill_name == "" then return nil end
+    return find_alive_holders(self, skill_name, false)
+end
+
+function RoomView:findPlayersBySkillName(name)
+    return find_alive_holders(self, name, true)
 end
 
 function RoomView:getAllPlayers(include_dead)
-    local players = self:getPlayers()
-    if not players then return nil end
-    local first
-    for index, player in ipairs(players) do
-        if player == self:getCurrent() then first = index break end
+    -- The bound roster and its identities belong to this viewer's snapshot.
+    -- Re-read the current player and each alive flag, even on an order hit.
+    local order = self._ai and self.getPlayers == projected_players
+        and self.getCurrent == projected_current and self._world.player_order
+    local query = order and rawget(self, "_ordered_query")
+    if order and (not query or query.order ~= order or query.viewer ~= self._ai.player) then
+        local players = self:getPlayers()
+        if not players then return nil end
+        local position = {}
+        for index, player in ipairs(players) do position[player] = position[player] or index end
+        query = {order = order, viewer = self._ai.player, players = players, position = position}
+        self._ordered_query = query
+    end
+    local players, first
+    if query then
+        players, first = query.players, query.position[self:getCurrent()]
+    else
+        players = self:getPlayers()
+        if not players then return nil end
+        for index, player in ipairs(players) do
+            if player == self:getCurrent() then first = index break end
+        end
     end
     -- Match RoomRoster::orderedFrom, including its no-current roster fallback.
-    if not first then return players end
+    if not first then return query and AIList.new(players) or players end
     local result = AIList.new({})
     for offset = 0, #players - 1 do
         local player = players[(first + offset - 1) % #players + 1]
@@ -2276,18 +2443,25 @@ AICardCatalog = {}
 
 -- The catalog never changes after initialization, so its indexes are built once.
 local catalog_index
-local function catalog()
-    if catalog_index then return catalog_index end
+catalog = function()
     if type(ai_card_catalog) ~= "table" then return nil end
-    local by_name, names, classes = {}, {}, {}
+    if catalog_index and catalog_index.source == ai_card_catalog then return catalog_index end
+    local by_name, names, classes, equipment, armor = {}, {}, {}, {}, {}
     for _, row in ipairs(ai_card_catalog) do
+        if row.type_id == sgs.Card_TypeEquip then equipment[row.name] = true end
+        if type(row.kind_of) == "table" then
+            for _, kind in ipairs(row.kind_of) do
+                if kind == "Armor" then armor[#armor + 1] = row.name; break end
+            end
+        end
         by_name[row.name] = by_name[row.name] or row
         classes[row.class_name] = row.name
         if not row.banned and row.name:sub(1, 1) ~= "_" and row.type_id < sgs.Card_TypeEquip then
             names[#names + 1] = row.name
         end
     end
-    catalog_index = {by_name = by_name, names = names, classes = classes}
+    catalog_index = {source = ai_card_catalog, by_name = by_name, names = names,
+        classes = classes, equipment = equipment, armor = armor}
     return catalog_index
 end
 
@@ -2402,6 +2576,22 @@ function AIWorldLifecycle.epochs(world, kind)
         end
     end
     return result
+end
+
+-- Asking about one mark does not require projecting every other player's
+-- turn counters. RoomView has already validated the unique snapshot names.
+local projected_epochs = AIWorldLifecycle.epochs
+function AIWorldLifecycle.epochsFor(ai, kind, name)
+    local room = ai.room
+    if AIWorldLifecycle.epochs == projected_epochs and getmetatable(room) == RoomView
+        and room._ai == ai and room._world == ai.world then
+        local player = room._players[name]
+        local row = player and rawget(player, "_view")
+        if name and type(row) == "table" and rawget(row, "object_name") == name then
+            return {[name]=lifecycle_epoch(ai.world, row, kind)}
+        end
+    end
+    return AIWorldLifecycle.epochs(ai.world, kind)
 end
 
 SmartAIView = {}
@@ -3865,17 +4055,44 @@ end
 
 function SmartAIView:getKnownCardById(id)
     if type(id) ~= "number" or id < 0 or id % 1 ~= 0 then return nil end
-    local function find(rows)
-        for _, row in ipairs(rows or {}) do
-            if row.effective_id == id or row.id == id then return CardView.new(copy_value(row)) end
-        end
+    -- This is disclosure order, not card-location order. Remember only the
+    -- prefix actually read in this request. Keep the source row so a fresh
+    -- CardView still observes physical face changes and alias provenance.
+    local indexes = rawget(self, "_indexes")
+    local scan = indexes and indexes.disclosed
+    if not scan or scan.viewer ~= self.player or scan.world ~= self.world or scan.room ~= self.room then
+        scan = {viewer = self.player, world = self.world, room = self.room, by_id = {}, offsets = {}, seat = 0}
+        if indexes then indexes.disclosed = scan end
     end
-    local card = find(self.world.hand_cards) or find(self.world.self.usable_hand_pile) or find(self.world.discard_pile)
-    if card then return card end
-    for _, name in ipairs(self.room._player_order or {}) do
-        local player = self.room._players[name]
+    local by_id = scan.by_id
+    if by_id[id] then return CardView.new(copy_value(by_id[id])) end
+    local function find(rows)
+        if not rows then return end
+        local i = scan.offsets[rows] or 1
+        while true do
+            local row = rows[i]
+            if row == nil then break end
+            local effective, physical = row.effective_id, row.id
+            if type(effective) == "number" and effective >= 0 and not by_id[effective] then by_id[effective] = row end
+            if type(physical) == "number" and physical >= 0 and not by_id[physical] then by_id[physical] = row end
+            i = i + 1
+            if effective == id or physical == id then
+                scan.offsets[rows] = i
+                return CardView.new(copy_value(row))
+            end
+        end
+        if i > 1 then scan.offsets[rows] = i end
+    end
+    if scan.seat == 0 then
+        local card = find(self.world.hand_cards) or find(self.world.self.usable_hand_pile) or find(self.world.discard_pile)
+        if card then return card end
+        scan.seat = 1
+    end
+    local order = self.room._player_order or {}
+    for seat = scan.seat, #order do
+        local player = self.room._players[order[seat]]
         local view = player._view
-        card = find(view.equips) or find(view.judging_area) or find(view.known_cards)
+        local card = find(view.equips) or find(view.judging_area) or find(view.known_cards)
         if card then return card end
         for _, pile in ipairs(view.piles or {}) do
             if player:objectName() == self.player:objectName() or pile.open then
@@ -3883,8 +4100,9 @@ function SmartAIView:getKnownCardById(id)
                 if card then return card end
             end
         end
+        scan.seat = seat + 1
     end
-    -- The current question's disclosed cards (an AG or Guanxing domain) are known too.
+    -- Choice cards belong only to this question and always have last priority.
     return self:getChoiceCard(id)
 end
 
@@ -3940,16 +4158,23 @@ function PlayerView:aliveCount(include_removed)
     local room = rawget(self, "_room")
     if not room then return nil end
     if include_removed ~= nil and type(include_removed) ~= "boolean" then return nil end
-    local players = room:getAlivePlayers()
+    local players, query = alive_for_query(room)
     if not players then return nil end
     if include_removed then return #players end
     -- Native aliveCount() excludes temporarily removed seats by default.
+    -- Only the built-in snapshot scalar can be counted once for this viewer.
+    if rawget(PlayerView, "isRemoved") ~= nil then query = nil end
+    if query and query.active_count ~= nil then return query.active_count end
     local count = 0
     for _, player in ipairs(players) do
         local removed = player:isRemoved()
         if type(removed) ~= "boolean" then return nil end
+        if query and (rawget(player, "isRemoved") ~= nil or rawget(player._view, "removed") ~= removed) then
+            query = nil
+        end
         if not removed then count = count + 1 end
     end
+    if query then query.active_count = count end
     return count
 end
 
@@ -4255,13 +4480,19 @@ function SmartAIView:requireModePolicy()
 end
 
 function RoomView:getLord()
+    -- Use the full snapshot order here, including dead seats. The viewer
+    -- and the skill queries above may use different player orders.
+    local order = self._ai and self.getPlayers == projected_players and self._world.player_order
+    if order and self._lord_order == order then return self._lord end
     local players = self:getPlayers()
     if not players then return nil end
+    local lord
     for _, player in ipairs(players) do
         local view = rawget(player, "_view")
-        if type(view) == "table" and view.lord == true then return player end
+        if type(view) == "table" and view.lord == true then lord = player; break end
     end
-    return nil
+    if order then self._lord_order, self._lord = order, lord end
+    return lord
 end
 
 function RoomView:getLieges(kingdom, lord)
@@ -4446,11 +4677,11 @@ end
 function SmartAIView:getFriends(player, no_self)
     if not self:isModeManaged() then return nil end
     player = player or self.player
-    local result, players = AIList.new({}), {self.world.self}
-    for _, view in ipairs(self.world.players) do players[#players + 1] = view end
-    for _, view in ipairs(players) do
-        local target = self.room._players[view.object_name]
-        if view.alive and (not no_self or target:objectName() ~= player:objectName())
+    -- RoomView builds this same viewer-first sequence, distinct from seat order.
+    local result = AIList.new({})
+    for _, name in ipairs(self.room._player_order) do
+        local target = self.room._players[name]
+        if target._view.alive and (not no_self or target:objectName() ~= player:objectName())
             and self:isFriend(target, player) then result[#result + 1] = target end
     end
     return AIList.asLuaTable(result)
@@ -4459,11 +4690,10 @@ end
 function SmartAIView:getEnemies(player)
     if not self:isModeManaged() then return nil end
     player = player or self.player
-    local result, players = AIList.new({}), {self.world.self}
-    for _, view in ipairs(self.world.players) do players[#players + 1] = view end
-    for _, view in ipairs(players) do
-        local target = self.room._players[view.object_name]
-        if view.alive and self:isEnemy(target, player) then result[#result + 1] = target end
+    local result = AIList.new({})
+    for _, name in ipairs(self.room._player_order) do
+        local target = self.room._players[name]
+        if target._view.alive and self:isEnemy(target, player) then result[#result + 1] = target end
     end
     return AIList.asLuaTable(result)
 end
@@ -5512,7 +5742,7 @@ local function original_strategy_shadow(self, name, value)
     -- The owner shadow survives callback errors, and expires with native flag clears.
     local key = name == "willSkipPlayPhase" and "original.guanxing_shadow" or "original.strategy_flag." .. name
     local owner = self.player:objectName()
-    local epochs = AIWorldLifecycle and AIWorldLifecycle.epochs(self.world, "flag")
+    local epochs = AIWorldLifecycle and AIWorldLifecycle.epochsFor(self, "flag", owner)
     local epoch = type(epochs) == "table" and epochs[owner]
     if type(epoch) ~= "number" or epoch < 0 or epoch % 1 ~= 0 then
         ai_unsupported("Original strategy flag-clear epoch is unavailable", name)
@@ -5718,30 +5948,9 @@ function SmartAIView:getDismantlementProbe(card)
     return nil
 end
 -- Every armor name among the engine's cards, from the (fixed) card catalog.
-local catalog_armor_names
 function RoomView:getArmorNames()
-    if type(ai_card_catalog) ~= "table" then return nil end
-    if not catalog_armor_names then
-        catalog_armor_names = {}
-        for _, row in ipairs(ai_card_catalog) do
-            for _, kind in ipairs(type(row.kind_of) == "table" and row.kind_of or {}) do
-                if kind == "Armor" then catalog_armor_names[#catalog_armor_names + 1] = row.name break end
-            end
-        end
-    end
-    return AIList.new(copy_value(catalog_armor_names))
-end
-
-function RoomView:findPlayersBySkillName(name)
-    local players = self:getAlivePlayers()
-    if not players then return nil end
-    local result = AIList.new({})
-    for _, player in ipairs(players) do
-        local has = player:hasSkill(name)
-        if has == nil then return nil end
-        if has then result:append(player) end
-    end
-    return result
+    local index = catalog()
+    return index and AIList.new(index.armor) or nil
 end
 
 function PlayerView:getNewtypePattern()
@@ -6863,8 +7072,9 @@ function SmartAIView:addStrategyPlayerMark(player,name,amount)
     -- AI-only memory marks; mode-ai.lua validates and clears the same names.
     assert(AIValue.isPlayer(player) and (name=="yhpodi_to-PlayClear" or name=="anliao_to-PlayClear" or name=="luochongChosen-Clear" or ((name=="AI_fangjian-Clear" or name=="AI_do_not_invoke_s2_longwei-Clear") and player:objectName()==self.player:objectName())) and amount==1,"unknown strategy mark")
     local epoch_key=name:sub(-10)=="-PlayClear" and "strategy_play_clear_epochs" or "strategy_turn_clear_epochs"
-    local epochs=AIWorldLifecycle.epochs(self.world,epoch_key=="strategy_play_clear_epochs" and "play" or "turn")
-    if type(epochs)~="table" or type(epochs[player:objectName()])~="number" then
+    local player_name=player:objectName()
+    local epochs=AIWorldLifecycle.epochsFor(self,epoch_key=="strategy_play_clear_epochs" and "play" or "turn",player_name)
+    if type(epochs)~="table" or type(epochs[player_name])~="number" then
         ai_unsupported("AI play mark requires native lifecycle witness","strategy_play_clear_epochs")
     end
     local policy=self.world.mode_policy
@@ -9822,3 +10032,8 @@ for facade, methods in pairs(required_raw_methods) do
         install_required_raw_method(facade, method_name)
     end
 end
+-- Capture the public providers after their required-value checks are installed.
+projected_alive_players, projected_has_skill = RoomView.getAlivePlayers, PlayerView.hasSkill
+projected_players, projected_current = RoomView.getPlayers, RoomView.getCurrent
+projected_judging_area = PlayerView.getJudgingArea
+projected_mark_names = PlayerView.getMarkNames

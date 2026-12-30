@@ -397,7 +397,7 @@ end
 failure_mark=function(self,p,key,increment)
     if p~=self.player then ai_unsupported('olxiaofan failure mark is owner-scoped',key)end
     local name=p:objectName()
-    local epochs=known(AIWorldLifecycle.epochs(self.world,'all_mark'),'mark clear facts')
+    local epochs=known(AIWorldLifecycle.epochsFor(self,'all_mark',name),'mark clear facts')
     local epoch=known(epochs[name],'all-mark clear epoch')
     local state,present=self:getStrategyMemory('newgenerals.olxiaofan_failures')
     if not present or state.epoch~=epoch then state={epoch=epoch,values={}}else state=copy(state)end
@@ -5760,7 +5760,7 @@ end
 
 ai_card_use["#moutianxiangCard"] = function(self, card, use, request)
     local function hasMoutianxiangMark(player)
-        for _, mark in sgs.list(player:getMarkNames()) do
+        for _, mark in sgs.list(AIValue.matchingMarkNames(player, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and source_query(player, "getMark", mark) > 0 then
                 return true
             end
@@ -5808,21 +5808,21 @@ sgs.ai_skill_playerchosen.moutianxiang = function(self, targets)
     targets = sgs.QList2Table(targets)
     self:sort(targets, "handcard")
     for _, friend in ipairs(targets) do
-        for _, mark in sgs.list(friend:getMarkNames()) do
+        for _, mark in sgs.list(AIValue.matchingMarkNames(friend, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "heart") and source_query(friend, "getMark", mark) > 0 and source_query(self, "needToLoseHp", friend) then
                 return friend
             end
         end
     end
     for _, enemy in ipairs(targets) do
-        for _, mark in sgs.list(enemy:getMarkNames()) do
+        for _, mark in sgs.list(AIValue.matchingMarkNames(enemy, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "heart") and source_query(enemy, "getMark", mark) > 0 then
                 return enemy
             end
         end
     end
     for _, enemy in ipairs(targets) do
-        for _, mark in sgs.list(enemy:getMarkNames()) do
+        for _, mark in sgs.list(AIValue.matchingMarkNames(enemy, "&moutianxiang")) do
             if string.startsWith(mark, "&moutianxiang") and string.contains(mark, "diamond") and source_query(enemy, "getMark", mark) > 0 and source_query(self, "doDisCard", enemy, "he", true, 2) then
                 return enemy
             end
@@ -6770,7 +6770,7 @@ ai_fill_skill.olxiaofan = function(self, options, request)
     local inclusive = options and options.inclusive
 
     local n = 1
-    for _,m in sgs.list(self.player:getMarkNames())do
+    for _,m in sgs.list(AIValue.matchingMarkNames(self.player, "&olxiaofan+:+"))do
         if m:startsWith("&olxiaofan+:+") and source_query(self.player, "getMark", m)>0 then
             n = n+#m:split("+")-2
             break
@@ -6826,7 +6826,7 @@ end
 sgs.ai_guhuo_card.olxiaofan = function(self,toname,class_name)
     if source_query(self.player, "getMark", "olxiaofanFailed-"..self.player:getPhase().."Clear")>0 then return end
     local n = 1
-    for _,m in sgs.list(self.player:getMarkNames())do
+    for _,m in sgs.list(AIValue.matchingMarkNames(self.player, "&olxiaofan+:+"))do
         if m:startsWith("&olxiaofan+:+") and source_query(self.player, "getMark", m)>0 then
             n = n+#m:split("+")-2
             break

@@ -1184,7 +1184,7 @@ function SmartAIView:isWeak(player, getAP)
     local hp = query(player, "getHp")
     answer, terminal = sgs.runValueHookStages(sgs.ai_skill_defense, "weakness_hp", self, player, false, query, hp, core_query)
     if terminal then return answer end
-    for _, mark in ipairs(query(player, "getMarkNames")) do
+    for _, mark in ipairs(AIValue.matchingMarkNames(player, "ai_hp", query)) do
         if mark:find("ai_hp", 1, true) then hp = hp + core_query(player,"getStrategyMark",mark) end
     end
     hp = hp + query(player, "getHujia")
@@ -1842,7 +1842,7 @@ local damage_call = AIValue.bindQuery {
 
 local function damage_special_mark(self, prefix, player)
     local count = 0
-    for _, name in ipairs(damage_call(player, "getMarkNames")) do
+    for _, name in ipairs(AIValue.matchingMarkNames(player, prefix, damage_call)) do
         if name:sub(1,#prefix) == prefix and damage_call(player, "getMark", name) > 0 then count = count + 1 end
     end
     if player._view and player._view.marks_complete ~= true then
@@ -3402,40 +3402,55 @@ end
 function SmartAIView:findPlayerToDraw(include_self,drawnum,count)
 	drawnum = drawnum or 1
 	local friends,tos = {},{}
+	-- Both roster passes use the same request's canonical PlayerViews.
+	-- Keep any repeated entries from the first pass, as in the source.
+	local included, selected = {}, {}
+	local function addTarget(p)
+		if not selected[p] then
+			selected[p] = true
+			table.insert(tos,p)
+		end
+	end
 	for _,p in sgs.list(include_self and allocation_query(self.room,"getAlivePlayers") or allocation_query(self.room,"getOtherPlayers",self.player))do
 		if allocation_query(self,"isFriend",p) and allocation_query(self,"canDraw",p) and allocation_query(self,"needDraw",p,drawnum)
 		and not(drawnum<=2 and allocation_query(p,"isKongcheng") and allocation_query(p,"hasSkill","kongcheng"))
-		then table.insert(friends,p) end
+		then
+			included[p] = true
+			table.insert(friends,p)
+		end
 	end
 	for _,p in sgs.list(include_self and allocation_query(self.room,"getAlivePlayers") or allocation_query(self.room,"getOtherPlayers",self.player))do
-		if allocation_query(self,"isFriend",p) and allocation_query(self,"canDraw",p) and not table.contains(friends,p)
+		if allocation_query(self,"isFriend",p) and allocation_query(self,"canDraw",p) and not included[p]
 		and not(drawnum<=2 and allocation_query(p,"isKongcheng") and allocation_query(p,"hasSkill","kongcheng"))
-		then table.insert(friends,p) end
+		then
+			included[p] = true
+			table.insert(friends,p)
+		end
 	end
 
 	allocation_query(self,"sort",friends)
 	for _,friend in sgs.list(friends)do
 		if allocation_query(friend,"getHandcardNum")<2 and not allocation_query(self,"needKongcheng",friend) and not allocation_query(self,"willSkipPlayPhase",friend) and allocation_query(self,"canDraw",friend) then
-			if not table.contains(tos,friend) then table.insert(tos,friend) end
+			addTarget(friend)
 		end
 	end
 
 	local at = self:AssistTarget()
 	if at and table.contains(friends,at) and not allocation_query(self,"willSkipPlayPhase",at) and allocation_query(self,"canDraw",at)
 	and (allocation_query(at,"getHandcardNum")<allocation_query(at,"getMaxCards")*2 or allocation_query(at,"getHandcardNum")<allocation_query(self.player,"getHandcardNum")) then
-		if not table.contains(tos,at) then table.insert(tos,at) end
+		addTarget(at)
 	end
 
 	for _,friend in sgs.list(friends)do
 		if allocation_query(friend,"hasSkills",sgs.cardneed_skill) and not allocation_query(self,"willSkipPlayPhase",friend) and allocation_query(self,"canDraw",friend) then
-			if not table.contains(tos,friend) then table.insert(tos,friend) end
+			addTarget(friend)
 		end
 	end
 
 	allocation_query(self,"sort",friends,"handcard")
 	for _,friend in sgs.list(friends)do
 		if not allocation_query(self,"needKongcheng",friend) and not allocation_query(self,"willSkipPlayPhase",friend) and allocation_query(self,"canDraw",friend) then
-			if not table.contains(tos,friend) then table.insert(tos,friend) end
+			addTarget(friend)
 		end
 	end
 	return count and tos or tos[1]
